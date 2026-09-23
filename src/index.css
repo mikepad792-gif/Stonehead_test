@@ -1,0 +1,854 @@
+/* ─────────────────────────────────────────── */
+/* StoneHead AI — UI Rebuild                   */
+/* Dark earth tones, 11pm energy, mossy greens */
+/* ─────────────────────────────────────────── */
+
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=DM+Sans:wght@400;500&display=swap');
+
+:root {
+  --bg-primary: #141412;
+  --bg-surface: #1a1a17;
+  --bg-surface-raised: #252520;
+  --bg-plant-surface: #1e2e22;
+  --bg-user-bubble: #2a4a32;
+  --bg-user-bubble-warm: #3a4a35;
+  --bg-user-bubble-cool: #2a3a3a;
+  --border-default: #2a2a25;
+  --text-primary: #d4d0c8;
+  --text-secondary: #8a8a7a;
+  --text-muted: #5a5a4e;
+  --green-primary: #4A7C59;
+  --green-glow: #7ddf9a;
+  --green-bright: #b5f5c8;
+  --stone-light: #7a7a6e;
+  --stone-dark: #4a4a40;
+
+  --font-mono: 'IBM Plex Mono', 'Menlo', monospace;
+  --font-body: 'DM Sans', system-ui, sans-serif;
+  --radius: 12px;
+  --radius-sm: 8px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Root & Layout ──────────────────────────── */
+.sh-root { width: 100%; height: 100dvh; background: var(--bg-primary); display: flex; flex-direction: column; overflow: hidden; }
+.sh-layout { display: flex; height: 100%; position: relative; }
+.sh-main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+
+/* ── Loading State ──────────────────────────── */
+.sh-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 20px; }
+.sh-loading-img { width: 80px; height: 80px; object-fit: contain; opacity: 0.7; animation: loadPulse 2s ease-in-out infinite; }
+.sh-loading-dots { display: flex; gap: 6px; }
+@keyframes loadPulse { 0%, 100% { opacity: 0.4; transform: scale(0.95); } 50% { opacity: 0.8; transform: scale(1); } }
+
+/* ── Header ─────────────────────────────────── */
+.sh-header {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px; background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+  min-height: 52px; flex-shrink: 0;
+}
+.sh-header-brand { flex: 1; text-align: center; }
+.sh-logo-text {
+  font-family: var(--font-mono); font-size: 16px; font-weight: 500;
+  color: var(--stone-light); letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.4), 0 0 20px rgba(74,124,89,0.1);
+}
+.sh-logo-text--large { font-size: 28px; letter-spacing: 0.06em; color: var(--text-primary); }
+.sh-logo-img { height: 40px; object-fit: contain; }
+.sh-logo-img--large { height: 48px; }
+.sh-header-right { display: flex; align-items: center; gap: 10px; }
+.sh-menu-btn {
+  background: none; border: none; color: var(--text-secondary);
+  cursor: pointer; padding: 6px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; transition: color 0.2s;
+}
+.sh-menu-btn:hover { color: var(--text-primary); }
+.sh-avatar-btn {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--stone-dark); border: 1px solid var(--border-default);
+  color: var(--text-primary); font-family: var(--font-mono);
+  font-size: 13px; font-weight: 500; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: border-color 0.2s;
+}
+.sh-avatar-btn:hover { border-color: var(--green-primary); }
+
+/* ── Tab Bar ────────────────────────────────── */
+.sh-tab-bar {
+  display: flex; justify-content: center;
+  padding: 6px 16px; background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+}
+.sh-tab-switcher { display: flex; gap: 2px; background: var(--bg-primary); border-radius: var(--radius-sm); padding: 3px; }
+.sh-tab {
+  padding: 7px 18px; border: none; background: transparent;
+  color: var(--text-muted); font-family: var(--font-mono);
+  font-size: 12px; font-weight: 400; letter-spacing: 0.03em;
+  cursor: pointer; border-radius: 6px; transition: all 0.25s ease;
+  text-transform: lowercase; white-space: nowrap;
+}
+.sh-tab--active { background: var(--bg-surface-raised); color: var(--text-primary); }
+.sh-tab--plant.sh-tab--active { color: var(--green-glow); background: var(--bg-plant-surface); }
+.sh-tab:hover:not(.sh-tab--active) { color: var(--text-secondary); }
+.sh-tab-leaf { font-size: 11px; margin-left: 2px; }
+
+/* ── ThreadSidebar ──────────────────────────── */
+.sh-sidebar-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 90; }
+.sh-sidebar {
+  width: 280px; background: var(--bg-surface);
+  border-right: 1px solid var(--border-default);
+  display: flex; flex-direction: column; height: 100%;
+  position: fixed; left: -280px; top: 0; z-index: 100;
+  transition: left 0.25s ease;
+}
+.sh-sidebar--open { left: 0; }
+@media (min-width: 768px) {
+  .sh-sidebar { position: relative; left: 0; }
+  .sh-sidebar-overlay { display: none; }
+  .sh-menu-btn { display: none; }
+}
+.sh-sidebar-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px; border-bottom: 1px solid var(--border-default);
+}
+.sh-sidebar-title { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: 0.1em; }
+.sh-new-thread-btn {
+  background: var(--green-primary); color: var(--bg-primary); border: none;
+  padding: 4px 12px; border-radius: var(--radius-sm);
+  font-family: var(--font-mono); font-size: 12px; cursor: pointer;
+  font-weight: 500; transition: opacity 0.2s;
+}
+.sh-new-thread-btn:hover { opacity: 0.85; }
+.sh-thread-list { flex: 1; overflow-y: auto; padding: 8px; }
+.sh-no-threads { color: var(--text-muted); font-size: 13px; padding: 16px 8px; font-style: italic; }
+.sh-thread-item {
+  display: flex; align-items: center; width: 100%;
+  border-radius: var(--radius-sm); margin-bottom: 2px;
+  transition: background 0.15s; position: relative;
+}
+.sh-thread-item:hover { background: var(--bg-surface-raised); }
+.sh-thread-item--active { background: var(--bg-surface-raised); border-left: 2px solid var(--green-primary); }
+.sh-thread-content {
+  flex: 1; display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 12px; border: none; background: transparent;
+  color: var(--text-secondary); font-family: var(--font-body); font-size: 13px;
+  cursor: pointer; text-align: left; min-width: 0;
+}
+.sh-thread-item--active .sh-thread-content,
+.sh-thread-item:hover .sh-thread-content { color: var(--text-primary); }
+.sh-thread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.sh-thread-time { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); flex-shrink: 0; margin-left: 8px; }
+.sh-thread-actions { display: flex; gap: 2px; padding-right: 6px; opacity: 0; transition: opacity 0.15s; }
+.sh-thread-item:hover .sh-thread-actions { opacity: 1; }
+.sh-thread-action-btn {
+  background: none; border: none; color: var(--text-muted);
+  cursor: pointer; padding: 4px 5px; font-size: 12px; border-radius: 4px;
+  transition: color 0.15s, background 0.15s;
+}
+.sh-thread-action-btn:hover { color: var(--text-primary); background: rgba(255,255,255,0.05); }
+.sh-thread-action-btn--danger { color: #c45050; }
+.sh-thread-action-btn--danger:hover { color: #e05555; background: rgba(196,80,80,0.1); }
+.sh-thread-edit-input {
+  flex: 1; background: var(--bg-primary); border: 1px solid var(--green-primary);
+  border-radius: 4px; padding: 6px 10px; color: var(--text-primary);
+  font-family: var(--font-body); font-size: 13px; outline: none; margin: 4px 8px;
+}
+
+/* ── ChatWindow ─────────────────────────────── */
+.sh-chat-window { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.sh-messages {
+  flex: 1; overflow-y: auto; padding: 20px 16px;
+  display: flex; flex-direction: column; gap: 6px; scroll-behavior: smooth;
+}
+.sh-messages::-webkit-scrollbar { width: 6px; }
+.sh-messages::-webkit-scrollbar-track { background: transparent; }
+.sh-messages::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 3px; }
+
+/* ── Welcome / Empty State ──────────────────── */
+.sh-welcome {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; padding: 30px 20px 40px; gap: 20px; flex: 1;
+}
+.sh-welcome-mascot { position: relative; }
+
+/* Hero stage: glow layer behind the mascot, silhouette-following shadow,
+   feathered bottom edge so the mascot reads as seated rather than pasted. */
+.sh-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sh-hero .glow {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  width: 75%;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(86,194,74,0.75) 0%, transparent 68%);
+  filter: blur(6px);
+  pointer-events: none;
+  z-index: 0;
+}
+.sh-hero .mascot {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 22px 42px rgba(0,0,0,0.85));
+  -webkit-mask-image: linear-gradient(to top, transparent 0%, #000 16%);
+          mask-image: linear-gradient(to top, transparent 0%, #000 16%);
+}
+
+.sh-mascot-img {
+  /* Viewport-aware so the full mascot is visible on open without scrolling
+     up, even on short screens. */
+  width: min(280px, 38vh); height: min(280px, 38vh); object-fit: contain;
+  animation: mascotFloat 4s ease-in-out infinite;
+}
+@keyframes mascotFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.sh-welcome-bubble {
+  background: var(--bg-surface-raised); border-radius: 16px 16px 16px 4px;
+  padding: 14px 20px; max-width: 340px; text-align: center;
+  border: 1px solid var(--border-default);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+}
+.sh-welcome-text {
+  font-family: var(--font-mono); font-size: 16px; font-weight: 300;
+  color: var(--text-primary); line-height: 1.6;
+}
+
+/* ── Suggestion Chips ───────────────────────── */
+.sh-chips-section { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 400px; width: 100%; }
+.sh-chips-label { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: 0.04em; }
+.sh-chips { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.sh-chip {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  color: var(--text-secondary); font-family: var(--font-mono); font-size: 13px;
+  padding: 12px 14px; border-radius: var(--radius);
+  cursor: pointer; transition: all 0.2s; text-align: left;
+}
+.sh-chip:hover { border-color: var(--green-primary); color: var(--text-primary); background: var(--bg-surface-raised); box-shadow: 0 0 12px rgba(74,124,89,0.15); }
+.sh-chip-icon { font-size: 16px; flex-shrink: 0; }
+.sh-chip-text { flex: 1; }
+.sh-chip-arrow { color: var(--text-muted); font-size: 18px; font-weight: 300; flex-shrink: 0; transition: color 0.2s; }
+.sh-chip:hover .sh-chip-arrow { color: var(--green-glow); }
+
+/* ── MessageBubble ──────────────────────────── */
+.sh-bubble-row {
+  display: flex; gap: 8px; align-items: flex-end;
+  max-width: 82%; animation: bubbleIn 0.2s ease-out;
+}
+.sh-bubble-row--user { align-self: flex-end; flex-direction: row-reverse; }
+@keyframes bubbleIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+.sh-bubble-avatar {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; overflow: hidden; background: var(--stone-dark);
+}
+.sh-avatar-img { width: 100%; height: 100%; object-fit: cover; }
+
+.sh-bubble { padding: 10px 14px; border-radius: var(--radius); max-width: 100%; word-wrap: break-word; }
+.sh-bubble--user {
+  background: linear-gradient(135deg, var(--bg-user-bubble) 0%, var(--bg-user-bubble-warm) 60%, var(--bg-user-bubble-cool) 100%);
+  border-bottom-right-radius: 4px;
+  box-shadow: 0 2px 8px rgba(42,74,50,0.2);
+}
+.sh-bubble--assistant-vibe {
+  background: var(--bg-surface-raised); border-bottom-left-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+}
+.sh-bubble--assistant-plant {
+  background: var(--bg-plant-surface); border-bottom-left-radius: 4px;
+  box-shadow: 0 2px 8px rgba(30,46,34,0.3);
+}
+.sh-bubble-text { font-size: 14px; line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; }
+.sh-bubble--assistant-plant .sh-bubble-text { color: #c8dece; }
+
+.sh-retry-btn {
+  background: none; border: none; color: var(--text-muted);
+  font-family: var(--font-mono); font-size: 11px; cursor: pointer;
+  padding: 4px 0; margin-top: 4px; transition: color 0.2s;
+}
+.sh-retry-btn:hover { color: var(--text-primary); }
+
+/* Vibe→plant handoff button (rendered only when the API sends handoff:"plant") */
+.sh-handoff-btn {
+  display: block; margin-top: 10px;
+  background: var(--bg-surface); border: 1px solid var(--green-primary);
+  color: var(--text-primary); font-family: var(--font-mono); font-size: 12px;
+  padding: 8px 12px; border-radius: var(--radius);
+  cursor: pointer; transition: all 0.2s; text-align: left;
+}
+.sh-handoff-btn:hover { background: var(--bg-surface-raised); box-shadow: 0 0 12px rgba(74,124,89,0.25); }
+
+/* ── Typing Indicator ───────────────────────── */
+.sh-typing-row { display: flex; gap: 8px; align-items: flex-end; }
+.sh-typing {
+  display: flex; gap: 5px; padding: 12px 14px; align-self: flex-start;
+  background: var(--bg-surface-raised); border-radius: 12px 12px 12px 4px;
+}
+.sh-typing-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-muted); animation: typingPulse 1.2s ease-in-out infinite;
+}
+.sh-typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.sh-typing-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typingPulse {
+  0%, 60%, 100% { opacity: 0.3; transform: scale(0.85); }
+  30% { opacity: 1; transform: scale(1); }
+}
+
+/* ── Input Bar ──────────────────────────────── */
+.sh-input-bar {
+  padding: 8px 16px; padding-bottom: max(8px, env(safe-area-inset-bottom));
+  background: var(--bg-surface); border-top: 1px solid var(--border-default); flex-shrink: 0;
+}
+.sh-usage-badge {
+  font-family: var(--font-mono); font-size: 11px;
+  color: var(--text-muted); text-align: center; padding-bottom: 6px;
+}
+.sh-input-form { display: flex; gap: 8px; align-items: flex-end; }
+.sh-chat-input {
+  flex: 1; background: var(--bg-primary); border: 1px solid var(--border-default);
+  border-radius: var(--radius); padding: 10px 14px;
+  color: var(--text-primary); font-family: var(--font-body); font-size: 14px;
+  outline: none; transition: border-color 0.2s;
+  resize: none; line-height: 1.45; min-height: 42px; max-height: 130px;
+  overflow-y: auto;
+}
+.sh-chat-input::placeholder { color: var(--text-muted); }
+.sh-chat-input:focus { border-color: var(--green-primary); }
+.sh-send-btn {
+  width: 38px; height: 38px; border-radius: 50%;
+  background: var(--stone-dark); border: none;
+  color: var(--text-muted); cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.2s; flex-shrink: 0; opacity: 0.4;
+}
+.sh-send-btn--active {
+  background: var(--green-primary); color: var(--bg-primary);
+  cursor: pointer; opacity: 1;
+}
+.sh-send-btn--active:hover { box-shadow: 0 0 12px rgba(74,124,89,0.3); }
+
+/* ── Talk the Plant photos ──────────────────── */
+/* The attach button wears the plant tab's surface and glow, so it reads as a
+   Talk the Plant tool rather than a generic upload control. */
+.sh-photo-input { display: none; }
+.sh-attach-btn {
+  width: 38px; height: 38px; border-radius: 50%;
+  background: var(--bg-plant-surface); border: 1px solid var(--border-default);
+  color: var(--green-glow); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: border-color 0.2s, box-shadow 0.2s; flex-shrink: 0;
+}
+.sh-attach-btn:hover:not(:disabled) { border-color: var(--green-primary); box-shadow: 0 0 12px rgba(74,124,89,0.25); }
+.sh-attach-btn:disabled { opacity: 0.4; cursor: default; }
+.sh-attach-btn:focus-visible,
+.sh-photo-draft-remove:focus-visible { outline: 2px solid var(--green-glow); outline-offset: 2px; }
+
+.sh-photo-draft {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 8px; padding: 8px;
+  background: var(--bg-plant-surface); border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+}
+.sh-photo-draft-thumb {
+  width: 56px; height: 56px; flex-shrink: 0;
+  border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-primary);
+}
+.sh-photo-draft-thumb--busy { animation: loadPulse 1.6s ease-in-out infinite; }
+.sh-photo-draft-body { flex: 1; min-width: 0; }
+.sh-photo-draft-tip { font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--text-secondary); }
+.sh-photo-draft-count { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.sh-photo-draft-remove {
+  width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%;
+  background: none; border: 1px solid var(--border-default);
+  color: var(--text-secondary); font-size: 16px; line-height: 1; cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+.sh-photo-draft-remove:hover { color: var(--text-primary); border-color: var(--stone-light); }
+
+.sh-bubble-photo {
+  display: block; max-width: min(240px, 100%); max-height: 320px;
+  border-radius: var(--radius-sm); object-fit: cover;
+}
+.sh-bubble-photo + .sh-bubble-text { margin-top: 8px; }
+.sh-photo-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);
+}
+.sh-photo-chip + .sh-bubble-text { margin-top: 6px; }
+.sh-typing-note { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); align-self: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sh-photo-draft-thumb--busy { animation: none; }
+}
+
+/* ── DataToggle ─────────────────────────────── */
+.sh-data-toggle { display: flex; align-items: center; }
+.sh-toggle-label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.sh-toggle-input { position: absolute; opacity: 0; width: 0; height: 0; }
+.sh-toggle-track {
+  width: 30px; height: 16px; background: var(--stone-dark);
+  border-radius: 8px; position: relative; transition: background 0.2s;
+}
+.sh-toggle-input:checked + .sh-toggle-track { background: var(--green-primary); }
+.sh-toggle-thumb {
+  width: 12px; height: 12px; background: var(--text-primary);
+  border-radius: 50%; position: absolute; top: 2px; left: 2px; transition: left 0.2s;
+}
+.sh-toggle-input:checked + .sh-toggle-track .sh-toggle-thumb { left: 16px; }
+.sh-toggle-text { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); letter-spacing: 0.05em; }
+
+/* ── Modals ─────────────────────────────────── */
+.sh-modal-overlay {
+  position: fixed; inset: 0; background: rgba(10, 10, 8, 0.85);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 200; padding: 20px; backdrop-filter: blur(4px);
+}
+.sh-modal {
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  border-radius: var(--radius); padding: 28px 24px; max-width: 420px;
+  width: 100%; max-height: 85vh; overflow-y: auto; animation: modalIn 0.2s ease-out;
+}
+@keyframes modalIn { from { opacity: 0; transform: scale(0.96) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+.sh-modal-close-row { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.sh-close-btn {
+  background: none; border: none; color: var(--text-muted);
+  font-size: 22px; cursor: pointer; padding: 4px 8px; line-height: 1;
+  transition: color 0.2s;
+}
+.sh-close-btn:hover { color: var(--text-primary); }
+
+/* ── AgeGateModal ───────────────────────────── */
+.sh-age-gate { text-align: center; }
+.sh-age-mascot { width: 100px; height: 100px; object-fit: contain; margin-bottom: 12px; }
+.sh-age-gate h2 { font-family: var(--font-mono); font-size: 20px; color: var(--text-primary); margin-bottom: 12px; font-weight: 400; }
+.sh-age-gate p { color: var(--text-secondary); font-size: 14px; margin-bottom: 24px; line-height: 1.5; }
+.sh-age-actions { display: flex; flex-direction: column; gap: 10px; }
+
+/* ── TosModal ───────────────────────────────── */
+/* Every other modal is z-index 200, and they'd paint over this one on DOM
+   order alone. In practice the overlay blocks the clicks that open them, but
+   "can't be reached" and "can't be covered" are different guarantees and this
+   is the one that should not depend on the other holding. */
+.sh-modal-overlay--top { z-index: 300; }
+.sh-tos-modal { text-align: center; }
+.sh-tos-modal h2 {
+  font-family: var(--font-mono); font-size: 20px; color: var(--text-primary);
+  margin-bottom: 12px; font-weight: 400;
+}
+.sh-tos-modal p {
+  color: var(--text-secondary); font-size: 14px; line-height: 1.55;
+  margin-bottom: 14px;
+}
+.sh-tos-links { font-family: var(--font-mono); font-size: 13px; }
+.sh-tos-links a { color: var(--green-primary); text-decoration: underline; }
+.sh-tos-links a:hover { color: var(--text-primary); }
+.sh-tos-fine {
+  font-family: var(--font-mono); font-size: 11px !important;
+  color: var(--text-muted) !important; line-height: 1.5 !important;
+}
+.sh-tos-modal .sh-age-actions { margin-top: 20px; margin-bottom: 12px; }
+
+/* ── ProfilePage ────────────────────────────── */
+.sh-profile-header { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 24px; }
+.sh-profile-avatar {
+  width: 56px; height: 56px; border-radius: 50%;
+  background: var(--stone-dark); border: 2px solid var(--border-default);
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-mono); font-size: 22px; color: var(--text-primary);
+}
+.sh-profile-header h2 { font-family: var(--font-mono); font-size: 18px; font-weight: 400; color: var(--text-primary); }
+/* Username inline edit — pencil sits beside the name; edit mode swaps in an
+   input styled like .sh-thread-edit-input with mono to match the h2. */
+.sh-username-row { display: flex; align-items: center; gap: 8px; }
+.sh-username-edit-btn { background: none; border: none; cursor: pointer; color: var(--text-muted); font-size: 14px; padding: 2px 4px; line-height: 1; }
+.sh-username-edit-btn:hover { color: var(--text-primary); }
+.sh-username-edit { display: flex; align-items: center; gap: 6px; }
+.sh-username-input {
+  width: 160px; background: var(--bg-primary); border: 1px solid var(--green-primary);
+  border-radius: 4px; padding: 6px 10px; color: var(--text-primary);
+  font-family: var(--font-mono); font-size: 14px; outline: none; text-align: center;
+}
+.sh-username-btn { font-family: var(--font-mono); font-size: 11px; padding: 6px 10px; border-radius: 4px; border: none; cursor: pointer; background: var(--green-primary); color: var(--bg-primary); }
+.sh-username-btn:disabled { opacity: 0.6; cursor: default; }
+.sh-username-btn--cancel { background: var(--stone-dark); color: var(--text-muted); }
+.sh-sub-badge { font-family: var(--font-mono); font-size: 11px; padding: 3px 10px; border-radius: 10px; background: var(--stone-dark); color: var(--text-muted); }
+.sh-sub-badge--active { background: var(--green-primary); color: var(--bg-primary); }
+/* Founding member ("OG Sesher") — warm amber so it reads as founder against
+   the app's green/purple. Mirrors .sh-sub-badge metrics. */
+.sh-founder-badge { font-family: var(--font-mono); font-size: 11px; padding: 3px 10px; border-radius: 10px; background: rgba(222, 170, 60, 0.18); color: #deaa3c; margin-left: 6px; }
+/* New-system badges (badges/user_badges tables) — same metrics as founder;
+   color + tinted background come inline from the badge registry's hex. */
+.sh-badge { font-family: var(--font-mono); font-size: 11px; padding: 3px 10px; border-radius: 10px; background: var(--stone-dark); color: var(--text-muted); margin-left: 6px; }
+.sh-profile-section { margin-bottom: 20px; }
+.sh-profile-section h3 { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: 0.1em; margin-bottom: 10px; }
+.sh-empty-strains { color: var(--text-muted); font-size: 13px; font-style: italic; }
+.sh-profile-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+
+/* ── StrainList ─────────────────────────────── */
+.sh-strain-list { display: flex; flex-direction: column; gap: 8px; }
+.sh-strain-card { background: var(--bg-surface-raised); border-radius: var(--radius-sm); padding: 10px 12px; }
+.sh-strain-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sh-strain-name { font-family: var(--font-mono); font-size: 13px; color: var(--text-primary); }
+.sh-strain-type { font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; border-radius: 8px; letter-spacing: 0.04em; }
+.sh-strain-type--indica { background: rgba(120, 80, 180, 0.2); color: #b89ede; }
+.sh-strain-type--sativa { background: rgba(220, 160, 50, 0.2); color: #dca832; }
+.sh-strain-type--hybrid { background: rgba(74, 124, 89, 0.2); color: var(--green-glow); }
+.sh-strain-notes { font-size: 12px; color: var(--text-secondary); margin-top: 6px; line-height: 1.4; }
+
+/* ── MemorySection (what Stone Head remembers) ─ */
+.sh-memory-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.sh-memory-header h3 { margin-bottom: 0; }
+.sh-memory-clear-all {
+  background: none; border: none; cursor: pointer;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em;
+  color: var(--text-muted); transition: color 0.2s;
+}
+.sh-memory-clear-all:hover { color: var(--danger, #e06c6c); }
+.sh-memory-clear-all:disabled { opacity: 0.5; cursor: default; }
+.sh-memory-list { display: flex; flex-direction: column; gap: 8px; }
+.sh-memory-card {
+  background: var(--bg-surface-raised); border-radius: var(--radius-sm); padding: 10px 12px;
+  /* A card reads as a button, not a paragraph — kills the OS dictionary/
+     text-selection popup on long-press (A5). */
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.sh-memory-meta { display: flex; align-items: center; gap: 8px; }
+.sh-memory-frame {
+  font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; border-radius: 8px;
+  letter-spacing: 0.04em; background: rgba(74, 124, 89, 0.2); color: var(--green-glow);
+}
+.sh-memory-frame--friction { background: rgba(220, 90, 90, 0.18); color: #e08a8a; }
+.sh-memory-frame--grounding { background: rgba(90, 140, 200, 0.18); color: #8db4e0; }
+.sh-memory-frame--challenge { background: rgba(220, 160, 50, 0.2); color: #dca832; }
+.sh-memory-frame--breakthrough { background: rgba(120, 80, 180, 0.2); color: #b89ede; }
+.sh-memory-tab { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+.sh-memory-time { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); margin-left: auto; }
+.sh-memory-clear {
+  background: none; border: none; cursor: pointer; color: var(--text-muted);
+  font-size: 12px; line-height: 1; padding: 2px 4px; transition: color 0.2s;
+}
+.sh-memory-clear:hover { color: var(--danger, #e06c6c); }
+.sh-memory-summary { font-size: 12px; color: var(--text-secondary); margin-top: 6px; line-height: 1.45; }
+
+/* ── Sidebar nav (chat / memory) ────────────── */
+.sh-sidebar-nav { display: flex; flex-direction: column; gap: 4px; padding: 12px 12px 4px; }
+.sh-nav-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  background: transparent; border: 1px solid transparent; color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: 14px; padding: 10px 12px;
+  border-radius: var(--radius); cursor: pointer; transition: all 0.2s;
+}
+.sh-nav-item:hover { background: var(--bg-surface-raised); color: var(--text-primary); }
+.sh-nav-item--active { background: var(--bg-surface-raised); color: var(--text-primary); border-color: var(--border-default); }
+/* Anchor variant (discord) — same look as the buttons, no underline */
+.sh-nav-item--link { text-decoration: none; box-sizing: border-box; }
+
+/* ── Memory page ────────────────────────────── */
+.sh-memory-page { flex: 1; overflow-y: auto; padding: 20px 16px 40px; }
+.sh-memory-intro { margin-bottom: 22px; }
+.sh-memory-intro h2 { font-family: var(--font-mono); font-size: 20px; font-weight: 400; color: var(--text-primary); margin-bottom: 6px; }
+.sh-memory-tagline { font-family: var(--font-mono); font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.sh-mem-group { margin-bottom: 26px; }
+.sh-mem-group-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.sh-mem-group-titles { display: flex; flex-direction: column; gap: 2px; }
+.sh-mem-group-titles h3 { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: 0.1em; }
+.sh-mem-sub { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); opacity: 0.7; }
+.sh-seeall { background: none; border: none; cursor: pointer; font-family: var(--font-mono); font-size: 11px; color: var(--green-glow); }
+.sh-seeall:hover { text-decoration: underline; }
+.sh-mem-actions { display: flex; align-items: center; gap: 12px; }
+.sh-mem-card {
+  background: var(--bg-surface-raised); border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 8px;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.sh-mem-text { font-size: 14px; color: var(--text-primary); line-height: 1.5; }
+.sh-mem-why { font-size: 12px; color: var(--text-muted); font-style: italic; margin-top: 6px; line-height: 1.4; }
+.sh-mem-pin { background: none; border: none; cursor: pointer; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 8px; padding: 0; transition: color 0.2s; }
+.sh-mem-pin:hover { color: var(--green-glow); }
+.sh-mem-remove { background: none; border: none; cursor: pointer; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 6px; padding: 0; transition: color 0.2s; }
+.sh-mem-remove:hover { color: var(--danger, #e06c6c); }
+.sh-profile-memory-hint { font-size: 12px; color: var(--text-muted); line-height: 1.5; margin: 4px 0 8px; }
+
+/* ── SubscriptionPage ───────────────────────── */
+.sh-subscription h2 { font-family: var(--font-mono); font-size: 18px; font-weight: 400; color: var(--text-primary); margin-bottom: 6px; }
+.sh-sub-price { font-family: var(--font-mono); font-size: 14px; color: var(--green-glow); margin-bottom: 6px; font-weight: 500; }
+.sh-sub-desc { color: var(--text-secondary); font-size: 14px; margin-bottom: 20px; line-height: 1.5; }
+.sh-code-section { display: flex; flex-direction: column; gap: 12px; }
+.sh-code-label { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+.sh-code-box {
+  background: var(--bg-primary); border: 1px solid var(--green-primary);
+  border-radius: var(--radius-sm); padding: 14px 16px;
+  display: flex; align-items: center; justify-content: space-between;
+  cursor: pointer; transition: border-color 0.2s;
+}
+.sh-code-box:hover { border-color: var(--green-glow); }
+.sh-code-box code { font-family: var(--font-mono); font-size: 18px; color: var(--green-glow); letter-spacing: 0.1em; }
+.sh-copy-hint { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+.sh-code-expires { font-size: 12px; color: var(--text-muted); }
+.sh-code-instructions { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+.sh-payment-link { display: block; text-align: center; text-decoration: none; }
+.sh-limit-message { display: flex; padding: 8px 0; }
+.sh-bubble--limit { border: 1px dashed var(--border-default); }
+
+/* ── Toast Notifications ────────────────────── */
+.sh-toast-container { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); z-index: 300; display: flex; flex-direction: column; gap: 8px; }
+.sh-toast {
+  background: var(--bg-surface-raised); border: 1px solid var(--border-default);
+  color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px;
+  padding: 10px 18px; border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3); cursor: pointer;
+  animation: toastIn 0.25s ease-out;
+}
+@keyframes toastIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+/* ── Shared Buttons ─────────────────────────── */
+.sh-btn-primary {
+  background: var(--green-primary); color: var(--bg-primary); border: none;
+  padding: 10px 20px; border-radius: var(--radius-sm);
+  font-family: var(--font-mono); font-size: 13px; font-weight: 500;
+  cursor: pointer; transition: opacity 0.2s;
+}
+.sh-btn-primary:hover:not(:disabled) { opacity: 0.85; }
+.sh-btn-primary:disabled { opacity: 0.5; cursor: default; }
+.sh-btn-secondary {
+  background: transparent; color: var(--text-secondary);
+  border: 1px solid var(--border-default); padding: 10px 20px;
+  border-radius: var(--radius-sm); font-family: var(--font-mono);
+  font-size: 13px; cursor: pointer; transition: all 0.2s;
+}
+.sh-btn-secondary:hover { border-color: var(--text-muted); color: var(--text-primary); }
+.sh-btn-danger {
+  background: transparent; color: #c45050;
+  border: 1px solid rgba(196, 80, 80, 0.3); padding: 10px 20px;
+  border-radius: var(--radius-sm); font-family: var(--font-mono);
+  font-size: 13px; cursor: pointer; transition: all 0.2s;
+}
+.sh-btn-danger:hover { background: rgba(196, 80, 80, 0.1); }
+
+/* ── Auth Screen ────────────────────────────── */
+.sh-auth-screen { display: flex; align-items: center; justify-content: center; height: 100%; padding: 20px; }
+.sh-auth-card { max-width: 360px; width: 100%; display: flex; flex-direction: column; gap: 28px; }
+.sh-auth-logo { text-align: center; }
+.sh-auth-mascot { width: 120px; height: 120px; object-fit: contain; margin-bottom: 16px; filter: drop-shadow(0 4px 16px rgba(0,0,0,0.4)); }
+.sh-tagline { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+.sh-auth-form { display: flex; flex-direction: column; gap: 12px; }
+.sh-input {
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm); padding: 11px 14px;
+  color: var(--text-primary); font-family: var(--font-body);
+  font-size: 14px; outline: none; transition: border-color 0.2s;
+}
+.sh-input::placeholder { color: var(--text-muted); }
+.sh-input:focus { border-color: var(--green-primary); }
+.sh-error { color: #c45050; font-size: 13px; font-family: var(--font-mono); }
+.sh-auth-toggle {
+  background: none; border: none; color: var(--text-muted);
+  font-family: var(--font-mono); font-size: 12px; cursor: pointer;
+  text-align: center; padding: 8px; transition: color 0.2s;
+}
+.sh-auth-toggle:hover { color: var(--text-secondary); }
+.sh-auth-legal {
+  color: var(--text-muted); font-family: var(--font-mono);
+  font-size: 11px; line-height: 1.5; text-align: center;
+  margin: 4px 0 0; padding: 0 4px;
+}
+.sh-auth-legal a { color: var(--text-secondary); text-decoration: underline; }
+.sh-auth-legal a:hover { color: var(--green-primary); }
+.sh-profile-legal {
+  margin: 14px 0 0; text-align: center;
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
+}
+.sh-profile-legal a { color: var(--text-muted); text-decoration: underline; }
+.sh-profile-legal a:hover { color: var(--green-primary); }
+
+/* Resource card (Addendum B1). Attached in code below the message — visually
+   distinct from the prose on purpose, so it reads as "this is not StoneHead
+   talking" rather than as part of the reply. */
+.sh-safety-card {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 3px solid var(--green-primary);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  font-family: var(--font-mono);
+}
+.sh-safety-card--substance { border-left-color: #d99a4e; }
+.sh-safety-card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 10px;
+}
+.sh-safety-card-title {
+  font-size: 12px; letter-spacing: 0.02em;
+  color: var(--text-secondary); text-transform: lowercase;
+}
+.sh-safety-card-close {
+  background: none; border: none; color: var(--text-muted);
+  font-size: 18px; line-height: 1; cursor: pointer; padding: 0 2px;
+}
+.sh-safety-card-close:hover { color: var(--text-secondary); }
+.sh-safety-card-item { margin-bottom: 10px; }
+.sh-safety-card-item:last-of-type { margin-bottom: 0; }
+.sh-safety-card-line {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+}
+.sh-safety-card-label { font-size: 13px; color: var(--text-primary); }
+.sh-safety-card-value {
+  font-size: 13px; color: var(--green-primary); text-decoration: none;
+  font-weight: 600;
+}
+.sh-safety-card-value:hover { text-decoration: underline; }
+.sh-safety-card-detail {
+  margin: 3px 0 0; font-size: 12px; line-height: 1.45;
+  color: var(--text-muted);
+}
+.sh-safety-card-links { margin: 4px 0 0; font-size: 12px; }
+.sh-safety-card-links a { color: var(--text-secondary); }
+.sh-safety-card-attr {
+  margin: 10px 0 0; padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px; line-height: 1.4; color: var(--text-muted);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   UI POLISH PASS (Sept 2026): matching the mockup.
+   Everything below overrides earlier rules on purpose, so the whole
+   pass can be reviewed, tuned, or reverted as one block.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* 1. Palette: green-black instead of warm gray, moss green instead of
+   teal, and brighter secondary text. The old values are why it looked
+   faded: #5a5a4e muted text on #141412 is barely 2.5:1 contrast. */
+:root {
+  --bg-primary: #0e110d;
+  --bg-surface: #131711;
+  --bg-surface-raised: #1b2019;
+  --bg-plant-surface: #1a2616;
+  --bg-user-bubble: #2b4a26;
+  --bg-user-bubble-warm: #33502a;
+  --bg-user-bubble-cool: #2a4530;
+  --border-default: #262e22;
+  --border-green: #3f5a30;
+  --text-primary: #ece8dc;
+  --text-secondary: #b4b3a3;
+  --text-muted: #858a78;
+  --green-primary: #6f9a4a;
+  --green-glow: #a8d67a;
+  --green-bright: #c9ecaa;
+  --gold: #e0b75c;
+  /* One typeface for everything people read. The mono was most of the
+     "unfinished" feel; it stays only where it's asked for by name. */
+  --font-mono: var(--font-body);
+}
+
+/* 2. Header and tabs */
+.sh-header { background: var(--bg-primary); border-bottom-color: var(--border-default); }
+.sh-header-brand { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+.sh-header-tagline {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
+  color: var(--green-glow); margin-top: 2px;
+}
+.sh-avatar-btn { background: var(--bg-surface-raised); border-color: var(--border-green); color: var(--green-glow); }
+.sh-tab-bar { background: var(--bg-primary); padding: 8px 16px; }
+.sh-tab-switcher {
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  border-radius: 999px; padding: 3px;
+}
+.sh-tab { font-size: 13px; font-weight: 500; color: var(--text-muted); border-radius: 999px; padding: 7px 20px; border: 1px solid transparent; }
+.sh-tab--active,
+.sh-tab--plant.sh-tab--active {
+  background: #1f2b19; color: var(--green-bright);
+  border-color: var(--border-green);
+}
+
+/* 3. Empty state: everything on one screen. The mascot box was a square
+   holding a 3:2 image, so a third of its height was empty; it now sizes
+   to the image. The greeting tucks up under the mascot like the mockup. */
+.sh-welcome { justify-content: flex-start; padding: 4px 16px 16px; gap: 12px; }
+.sh-mascot-img { width: auto; height: min(190px, 25vh); max-width: 86vw; }
+.sh-hero .glow { width: 62%; top: 50%; background: radial-gradient(circle, rgba(120,200,70,0.55) 0%, transparent 66%); }
+.sh-welcome-bubble {
+  position: relative; z-index: 2; margin-top: -26px;
+  display: flex; gap: 10px; align-items: flex-start;
+  max-width: 400px; width: 100%; text-align: left;
+  background: var(--bg-surface-raised); border: 1px solid var(--border-green);
+  border-radius: 18px; padding: 14px 18px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+}
+.sh-welcome-spark { color: var(--gold); font-size: 16px; line-height: 1.5; flex-shrink: 0; }
+.sh-welcome-text { font-size: 16px; font-weight: 400; line-height: 1.5; color: var(--text-primary); }
+
+/* 4. Suggestions grouped in one panel, label on the left */
+.sh-chips-section {
+  align-items: stretch; gap: 8px; max-width: 400px;
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  border-radius: 18px; padding: 12px;
+}
+.sh-chips-label { font-size: 13px; font-weight: 500; color: var(--green-glow); letter-spacing: 0; padding: 0 4px; }
+.sh-chip {
+  background: var(--bg-primary); border-color: var(--border-default);
+  color: var(--text-primary); font-size: 14px; line-height: 1.35;
+  padding: 11px 14px; border-radius: 14px;
+}
+.sh-chip-arrow { color: var(--green-glow); font-size: 20px; }
+
+/* 5. Conversation */
+.sh-bubble-text { font-size: 15px; }
+.sh-bubble--assistant-vibe { border: 1px solid var(--border-default); }
+.sh-bubble--assistant-plant { border: 1px solid #2b3a24; }
+.sh-bubble--assistant-plant .sh-bubble-text { color: #dbe8d0; }
+
+/* 6. Input: pill field with a green edge, send button that reads as a button */
+.sh-input-bar { background: var(--bg-primary); border-top-color: var(--border-default); padding-top: 10px; }
+.sh-chat-input {
+  background: #10150e; border-color: var(--border-green);
+  border-radius: 22px; padding: 11px 16px; font-size: 15px; min-height: 44px;
+}
+.sh-chat-input::placeholder { color: var(--text-muted); }
+.sh-chat-input:focus { border-color: var(--green-glow); }
+.sh-send-btn {
+  width: 44px; height: 44px; opacity: 1;
+  background: transparent; border: 1px solid var(--border-green); color: var(--text-muted);
+}
+.sh-send-btn--active { background: var(--green-primary); border-color: var(--green-glow); color: var(--bg-primary); }
+
+/* 7. Sidebar and memory page pick up the palette above; these fix the
+   dates that were floating mid-row in the thread list. */
+.sh-thread-time { margin-left: auto; padding-left: 8px; color: var(--text-muted); }
+
+/* Polish pass, fit: all four suggestions on one screen at phone height. */
+.sh-welcome { padding: 2px 12px 12px; gap: 10px; }
+.sh-mascot-img { height: min(160px, 21vh); }
+.sh-welcome-bubble { margin-top: -22px; padding: 12px 16px; }
+.sh-welcome-text { font-size: 15px; }
+.sh-chips-section { padding: 8px; gap: 6px; }
+.sh-chips-label { padding: 2px 6px 0; }
+.sh-chips { gap: 6px; }
+.sh-chip { padding: 9px 12px; gap: 9px; font-size: 13.5px; }
+.sh-chip-icon { font-size: 15px; }
+/* The dark rectangle behind the mascot was the drop-shadow being clipped
+   square by the mask-image. The greeting now overlaps the mascot's base,
+   which does the "seated" job the feathered mask was doing. */
+.sh-hero .mascot {
+  -webkit-mask-image: none; mask-image: none;
+  filter: drop-shadow(0 10px 18px rgba(0,0,0,0.6));
+}

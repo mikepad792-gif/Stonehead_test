@@ -1,0 +1,32 @@
+{
+  "name": "stonehead-app",
+  "version": "2.0.0",
+  "description": "StoneHead AI — laid-back stoner AI companion",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "react-scripts start",
+    "dev": "netlify dev",
+    "build": "react-scripts build",
+    "deploy": "netlify deploy --prod",
+    "check": "node scripts/crisis-check.mjs && node scripts/age-check.mjs && node scripts/tos-version-check.mjs && node scripts/strain-match-check.mjs && node scripts/openrouter-check.mjs && node scripts/photo-check.mjs && node scripts/retrieval-check.mjs && node scripts/save-intent-check.mjs && node scripts/cultivation-runtime-check.mjs && node scripts/frame-check.mjs && node scripts/bot-lookup-check.mjs && node scripts/similar-check.mjs && python3 scripts/cultivation-eval/run_eval.py"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "react-scripts": "^5.0.0"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}

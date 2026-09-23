@@ -1,0 +1,210 @@
+[build]
+  publish = "build"
+  command = "npm run build"
+  functions = "api"
+
+[dev]
+  command = "npm start"
+  targetPort = 3000
+  port = 8888
+  autoLaunch = false
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["data/**"]
+
+# Security headers for every response.
+# TODO: add a Content-Security-Policy as a follow-up with a report-only
+# rollout — CRA's build emits inline chunks, and a broken CSP is worse
+# than none.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# API route redirects -> Netlify Functions
+# Existing (Thread 1 & 2):
+[[redirects]]
+  from = "/api/auth/register"
+  to = "/.netlify/functions/auth-register"
+  status = 200
+
+[[redirects]]
+  from = "/api/auth/login"
+  to = "/.netlify/functions/auth-login"
+  status = 200
+
+[[redirects]]
+  from = "/api/auth/refresh"
+  to = "/.netlify/functions/auth-refresh"
+  status = 200
+
+[[redirects]]
+  from = "/api/auth/forgot-password"
+  to = "/.netlify/functions/auth-forgot-password"
+  status = 200
+
+[[redirects]]
+  from = "/api/auth/reset-password"
+  to = "/.netlify/functions/auth-reset-password"
+  status = 200
+
+[[redirects]]
+  from = "/api/chat/send"
+  to = "/.netlify/functions/chat-send"
+  status = 200
+
+# Talk the Plant photo reads. Step one of a photo turn; /api/chat/send with
+# the returned photo_read_id is step two.
+[[redirects]]
+  from = "/api/plant/photo-read"
+  to = "/.netlify/functions/plant-photo-read"
+  status = 200
+
+[[redirects]]
+  from = "/api/profile/get"
+  to = "/.netlify/functions/profile-get"
+  status = 200
+
+[[redirects]]
+  from = "/api/profile/age-verify"
+  to = "/.netlify/functions/profile-age-verify"
+  status = 200
+
+[[redirects]]
+  from = "/api/profile/username-update"
+  to = "/.netlify/functions/profile-username-update"
+  status = 200
+
+[[redirects]]
+  from = "/api/profile/accept-tos"
+  to = "/.netlify/functions/profile-accept-tos"
+  status = 200
+
+[[redirects]]
+  from = "/api/usage/check"
+  to = "/.netlify/functions/usage-check"
+  status = 200
+
+# New (Thread 3):
+[[redirects]]
+  from = "/api/threads/list"
+  to = "/.netlify/functions/threads-list"
+  status = 200
+
+[[redirects]]
+  from = "/api/threads/create"
+  to = "/.netlify/functions/threads-create"
+  status = 200
+
+[[redirects]]
+  from = "/api/threads/messages"
+  to = "/.netlify/functions/threads-messages"
+  status = 200
+
+[[redirects]]
+  from = "/api/threads/toggle-data"
+  to = "/.netlify/functions/threads-toggle-data"
+  status = 200
+
+[[redirects]]
+  from = "/api/threads/delete"
+  to = "/.netlify/functions/threads-delete"
+  status = 200
+
+[[redirects]]
+  from = "/api/threads/rename"
+  to = "/.netlify/functions/threads-rename"
+  status = 200
+
+[[redirects]]
+  from = "/api/strains/search"
+  to = "/.netlify/functions/strains-search"
+  status = 200
+
+[[redirects]]
+  from = "/api/strains/liked"
+  to = "/.netlify/functions/strains-liked"
+  status = 200
+
+[[redirects]]
+  from = "/api/strains/liked/update"
+  to = "/.netlify/functions/strains-liked-update"
+  status = 200
+
+[[redirects]]
+  from = "/api/subscription/generate-code"
+  to = "/.netlify/functions/subscription-generate-code"
+  status = 200
+
+[[redirects]]
+  from = "/api/subscription/callback"
+  to = "/.netlify/functions/subscription-callback"
+  status = 200
+
+# New (Phase 2 — session memory):
+[[redirects]]
+  from = "/api/memories/get"
+  to = "/.netlify/functions/memories-get"
+  status = 200
+
+[[redirects]]
+  from = "/api/memories/clear"
+  to = "/.netlify/functions/memories-clear"
+  status = 200
+
+# New (Phase 2.5 — memory page: core memories + pin):
+[[redirects]]
+  from = "/api/core-memories/get"
+  to = "/.netlify/functions/core-memories-get"
+  status = 200
+
+[[redirects]]
+  from = "/api/memory/pin"
+  to = "/.netlify/functions/memory-pin"
+  status = 200
+
+# Founder-only metrics snapshot (Early Update v2 §5):
+[[redirects]]
+  from = "/api/admin/metrics"
+  to = "/.netlify/functions/admin-metrics"
+  status = 200
+
+# One-off title backfill (Phase 2 §0). Delete this redirect and
+# api/backfill-titles.js once the backlog is cleared (remaining: 0).
+[[redirects]]
+  from = "/api/backfill-titles"
+  to = "/.netlify/functions/backfill-titles"
+  status = 200
+
+# Public Discord bot lookup (Stonehead_bot). Unauthenticated by design — it is
+# guarded by the X-Bot-Secret shared secret and its own rate limiter, not by a
+# session token. Flat path, not /api/strains/lookup, so it reads as the one
+# route that is not part of the app's authenticated strain surface.
+[[redirects]]
+  from = "/api/strain-lookup"
+  to = "/.netlify/functions/strain-lookup"
+  status = 200
+
+# Legal pages. Static HTML generated from docs/*.md by scripts/build-legal.mjs.
+# These MUST sit above the SPA fallback or /privacy resolves to the app shell
+# and a link from a signup form goes nowhere.
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy.html"
+  status = 200
+
+[[redirects]]
+  from = "/terms"
+  to = "/terms.html"
+  status = 200
+
+# SPA fallback — serve index.html for all non-API routes
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

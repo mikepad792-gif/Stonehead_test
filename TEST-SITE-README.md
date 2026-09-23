@@ -1,0 +1,32 @@
+# StoneHead test site — v2.0
+
+Test environment for StoneHead 2.0 (photo reads + new UI). Deploys to its own
+Netlify site; changes are validated here before going to the main repo.
+Earlier releases will be renumbered later for the official version history.
+
+This is the whole site repo with three changes applied: the photo reads
+feature, the speed pass, and the UI polish. The Discord bot is not in here.
+
+## Set up
+1. New PRIVATE GitHub repo, push this folder as-is.
+2. New Netlify site from that repo. Build settings come from netlify.toml.
+3. Copy the environment variables from the main Netlify site (see below).
+4. Run supabase/migrations/015_photo_reads.sql in the Supabase SQL editor
+   before testing photos. Chat works without it; photos don't.
+
+## Environment variables
+Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
+OPENROUTER_API_KEY, AI_MODEL, INTERNAL_TASK_SECRET.
+Everything else has a default. Netlify sets URL on its own, so the
+background memory/title job calls the test site, not the main one.
+
+## Heads up
+- Same Supabase keys = same database as the live site. Real accounts, real
+  messages. Test with your own account.
+- Same OpenRouter key = same balance. Photo reads cost about 1-2 cents each.
+- Password reset emails link to stoneheadai.com unless you set SITE_URL to
+  the test site's address.
+
+## Also fixed
+package-lock.json was out of sync with package.json (npm ci refused it).
+Regenerated; npm ci, npm run check, and the build all pass clean.
