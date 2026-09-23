@@ -17,6 +17,9 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 ## Environment variables
 Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
 OPENROUTER_API_KEY, AI_MODEL, INTERNAL_TASK_SECRET.
+Test site only: DISABLE_SIGNUP=true and REACT_APP_DISABLE_SIGNUP=true to make
+it invite-only (no sign-up button, register endpoint returns 403). Create your
+login in Supabase → Authentication → Users instead.
 Everything else has a default. Netlify sets URL on its own, so the
 background memory/title job calls the test site, not the main one.
 

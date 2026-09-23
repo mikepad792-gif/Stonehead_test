@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useCallback, createContext, useContext } f
 
 const API_BASE = "";
 const DISCORD_INVITE_URL = "https://discord.gg/twJuwv6WT";
+// Invite-only deploys (the test site) set REACT_APP_DISABLE_SIGNUP=true at build
+// time to hide the sign-up toggle. The server enforces it too (DISABLE_SIGNUP).
+const SIGNUP_DISABLED = process.env.REACT_APP_DISABLE_SIGNUP === "true";
 const AppContext = createContext(null);
 function useApp() { return useContext(AppContext); }
 
@@ -543,7 +546,7 @@ function AuthScreen() {
             <button type="submit" className="sh-btn-primary" disabled={submitting}>{submitting ? "hold on..." : authView === "login" ? "come in" : "join up"}</button>
           </form>
           {authView === "login" && <button type="button" className="sh-auth-toggle" onClick={onForgot} disabled={submitting}>forgot your password?</button>}
-          <button className="sh-auth-toggle" onClick={() => setAuthView(authView === "login" ? "register" : "login")}>{authView === "login" ? "don't have an account? sign up" : "already here? log in"}</button>
+          {!SIGNUP_DISABLED && <button className="sh-auth-toggle" onClick={() => setAuthView(authView === "login" ? "register" : "login")}>{authView === "login" ? "don't have an account? sign up" : "already here? log in"}</button>}
           {/* Signup notice. The agreement wording only makes sense on the
               register view — that's the moment somebody is actually agreeing
               to something — but the LINKS belong on both, or a returning user
