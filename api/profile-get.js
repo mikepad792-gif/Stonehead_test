@@ -78,6 +78,16 @@ export async function handler(event) {
   // migration not having run yet) can never break the profile.
   const badges = await getUserBadges(supabaseAdmin, user_id);
 
+  // --- Thumbs-up "don't show this again" (migration 017) ---
+  // Its own read, so a database that hasn't run 017 yet still loads the
+  // profile; the dialog just keeps showing.
+  const { data: prefs, error: prefsError } = await supabaseAdmin
+    .from("users")
+    .select("skip_training_prompt")
+    .eq("id", user_id)
+    .maybeSingle();
+  if (prefsError) console.error("profile/get skip_training_prompt (non-blocking):", prefsError.message);
+
   // --- Return MASTER_TERMS.md response fields ---
   return jsonResponse(200, {
     user_id: user.id,
@@ -92,6 +102,7 @@ export async function handler(event) {
     founder_number: user.founder_number,
     badges,
     liked_strains: liked_strains || [],
+    skip_training_prompt: prefs?.skip_training_prompt === true,
     // TRUE when this account still owes an acknowledgement of the CURRENT
     // terms — never accepted, or accepted an older version. The client gates
     // the modal on this rather than on the raw timestamp, so the

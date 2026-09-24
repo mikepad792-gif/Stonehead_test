@@ -90,6 +90,18 @@
   to = "/.netlify/functions/usage-check"
   status = 200
 
+# In-app account deletion (migration 016). The privacy policy promises it.
+[[redirects]]
+  from = "/api/account/delete"
+  to = "/.netlify/functions/account-delete"
+  status = 200
+
+# Thumbs up / down on replies (migration 017).
+[[redirects]]
+  from = "/api/feedback"
+  to = "/.netlify/functions/feedback"
+  status = 200
+
 # New (Thread 3):
 [[redirects]]
   from = "/api/threads/list"

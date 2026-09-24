@@ -3,7 +3,7 @@
 // Core chat endpoint for StoneHead AI
 //
 // Request:  { message, thread_id, tab, photo_read_id? }
-// Response: { reply, tokens_in, tokens_out, usage_remaining }
+// Response: { reply, tokens_in, tokens_out, usage_remaining, assistant_message_id, rateable, ... }
 //
 // tab="vibe" → Vibe prompt, no retrieval
 // tab="plant" → Plant prompt + strain retrieval + liked strains context
@@ -974,14 +974,24 @@ export async function handler(event) {
     }
 
     // ── Store assistant response ──────────────────────────────────────
-    await supabaseAdmin.from("messages").insert({
-      thread_id,
-      role: "assistant",
-      content: reply,
-      content_augmented: null,
-      tokens_in,
-      tokens_out,
-    });
+    // Stays sequential after the user-message insert (created_at order is
+    // what threads read back by). The id comes back so the reply can be
+    // rated before any reload.
+    const { data: assistantRow, error: assistantInsertError } = await supabaseAdmin
+      .from("messages")
+      .insert({
+        thread_id,
+        role: "assistant",
+        content: reply,
+        content_augmented: null,
+        tokens_in,
+        tokens_out,
+      })
+      .select("id")
+      .single();
+    if (assistantInsertError) {
+      console.error("assistant message insert failed:", assistantInsertError.message);
+    }
 
     // ── Update thread timestamp ───────────────────────────────────────
     //
@@ -1110,6 +1120,9 @@ export async function handler(event) {
       handoff, // "plant" | null
       handoff_message: handoff ? userContent : null, // carried into the new thread
       safetyCard, // object | null — rendered below the message by the client
+      assistant_message_id: assistantRow?.id || null,
+      // Thumbs up/down: never on a safety turn (lib/feedbackEligibility.js).
+      rateable: !safetyMode && !!assistantRow?.id,
     });
   } catch (err) {
     console.error("chat/send error:", err);

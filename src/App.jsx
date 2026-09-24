@@ -2,6 +2,10 @@ import { useState, useEffect, useRef, useCallback, createContext, useContext } f
 
 const API_BASE = "";
 const DISCORD_INVITE_URL = "https://discord.gg/twJuwv6WT";
+// Discord Developer Portal -> the StoneHead bot -> Installation -> Install Link
+// (guild install, bot + applications.commands). Until it's set, the sidebar
+// just doesn't show "add the bot to your server".
+const DISCORD_BOT_INSTALL_URL = null;
 // Invite-only deploys (the test site) set REACT_APP_DISABLE_SIGNUP=true at build
 // time to hide the sign-up toggle. The server enforces it too (DISABLE_SIGNUP).
 const SIGNUP_DISABLED = process.env.REACT_APP_DISABLE_SIGNUP === "true";
@@ -341,6 +345,20 @@ export default function App() {
     setThreads([]); setMessages([]); setActiveThreadId(null);
     setTosPending(false);
   }
+  // Thumbs up / down on a reply. rating null removes it. Throws on failure so
+  // the dialog can stay open; the thumb only changes once the server saved.
+  async function handleRate(messageId, rating, extra = {}) {
+    await apiPost("/api/feedback", { message_id: messageId, rating, ...extra });
+    setMessages((p) => p.map((m) => (m.id === messageId ? { ...m, rating } : m)));
+    if (rating === "up" && extra.dont_ask_again) setProfile((p) => (p ? { ...p, skip_training_prompt: true } : p));
+  }
+  // Runs after /api/account/delete succeeded: the same cleanup as logging
+  // out, then the login screen says goodbye.
+  function handleAccountDeleted() {
+    handleLogout();
+    setShowProfile(false);
+    addToast("your account's gone. take care of yourself.");
+  }
   async function handleAcceptTos() {
     await apiPost("/api/profile/accept-tos", {});
     setTosPending(false);
@@ -420,7 +438,9 @@ export default function App() {
       if (!data.reply || !String(data.reply).trim()) throw new Error("empty reply");
       // handoff and safetyCard both come from API fields, never from
       // string-matching the prose.
-      setMessages((p) => [...p, { id: `resp-${Date.now()}`, role: "assistant", content: data.reply, created_at: new Date().toISOString(), handoff: data.handoff || null, handoff_message: data.handoff_message || null, safetyCard: data.safetyCard || null }]);
+      // assistant_message_id is the stored row, so the reply can be rated
+      // right away; rateable is the server's call (never a safety turn).
+      setMessages((p) => [...p, { id: data.assistant_message_id || `resp-${Date.now()}`, role: "assistant", content: data.reply, created_at: new Date().toISOString(), handoff: data.handoff || null, handoff_message: data.handoff_message || null, safetyCard: data.safetyCard || null, rateable: data.rateable === true && !!data.assistant_message_id, rating: null }]);
       if (data.usage_remaining !== null && data.usage_remaining !== undefined) setUsageRemaining(data.usage_remaining);
       setTimeout(() => loadThreads(), 2000);
     } catch (e) {
@@ -452,7 +472,7 @@ export default function App() {
     catch (e) { addToast("couldn't update data setting"); }
   }
 
-  const ctx = { user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
+  const ctx = { user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
 
   // A recovery link can arrive while a session is still in localStorage, so the
   // reset view wins over the logged-in app until the password is set.
@@ -811,6 +831,7 @@ function MessageBubble({ message, tab, onRetry }) {
   // (or its marker), never the placeholder.
   const photoOnly = isUser && message.photo && (!message.content || message.content === PHOTO_ONLY_TEXT);
   return (
+    <>
     <div className={`sh-bubble-row ${isUser ? "sh-bubble-row--user" : ""}`}>
       {!isUser && (
         <div className="sh-bubble-avatar"><img src={tab === "plant" ? "/images/stonehead-avatar-smoke.png" : "/images/stonehead-avatar-clean.png"} alt="" className="sh-avatar-img" /></div>
@@ -827,6 +848,100 @@ function MessageBubble({ message, tab, onRetry }) {
         )}
         {onRetry && <button className="sh-retry-btn" onClick={onRetry}>↻ retry</button>}
         {!isUser && message.safetyCard && <SafetyCard card={message.safetyCard} />}
+      </div>
+    </div>
+    {/* Only on real, stored model replies the server marked rateable: never
+        a greeting, limit or error bubble, and never a safety turn. */}
+    {!isUser && message.rateable && !message.safetyCard && !message.isError && <FeedbackThumbs message={message} />}
+    </>
+  );
+}
+
+function ThumbIcon({ down = false, filled = false }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style={down ? { transform: "scaleY(-1)" } : undefined}
+      fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3z" />
+      <path d="M7 10l4-8a3 3 0 0 1 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.1 21H7" />
+    </svg>
+  );
+}
+
+const FEEDBACK_MAX = 1000;
+const FEEDBACK_COUNTER_FROM = 800;
+
+function FeedbackThumbs({ message }) {
+  const { handleRate, profile, addToast } = useApp();
+  const [dialog, setDialog] = useState(null); // null | "up" | "down"
+  const [busy, setBusy] = useState(false);
+  const rating = message.rating || null;
+  async function save(next, extra) {
+    setBusy(true);
+    try { await handleRate(message.id, next, extra); setDialog(null); return true; }
+    catch (e) { addToast("couldn't save that. try again"); return false; }
+    finally { setBusy(false); }
+  }
+  function onUp() {
+    if (busy) return;
+    if (rating === "up") return save(null);
+    if (profile?.skip_training_prompt) return save("up");
+    setDialog("up");
+  }
+  function onDown() {
+    if (busy) return;
+    if (rating === "down") return save(null);
+    setDialog("down");
+  }
+  return (
+    <div className="sh-feedback-row">
+      <button className={`sh-thumb ${rating === "up" ? "sh-thumb--up" : ""}`} onClick={onUp} disabled={busy}
+        aria-pressed={rating === "up"} aria-label={rating === "up" ? "remove thumbs up" : "thumbs up"} title="good reply">
+        <ThumbIcon filled={rating === "up"} />
+      </button>
+      <button className={`sh-thumb ${rating === "down" ? "sh-thumb--down" : ""}`} onClick={onDown} disabled={busy}
+        aria-pressed={rating === "down"} aria-label={rating === "down" ? "remove thumbs down" : "thumbs down"} title="something was off">
+        <ThumbIcon down filled={rating === "down"} />
+      </button>
+      {dialog === "up" && <ThumbsUpDialog busy={busy} onCancel={() => setDialog(null)} onShare={(dontAsk) => save("up", dontAsk ? { dont_ask_again: true } : {})} />}
+      {dialog === "down" && <ThumbsDownDialog busy={busy} onCancel={() => setDialog(null)} onSend={(comment) => save("down", comment ? { comment } : {})} />}
+    </div>
+  );
+}
+
+function ThumbsUpDialog({ busy, onCancel, onShare }) {
+  const [dontAsk, setDontAsk] = useState(false);
+  return (
+    <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+      <div className="sh-modal sh-feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="sh-fb-up-title">
+        <h2 id="sh-fb-up-title">thanks, man.</h2>
+        <p>this reply and the message before it may be used to train and improve StoneHead.</p>
+        <label className="sh-feedback-check">
+          <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} disabled={busy} />
+          don't show this again
+        </label>
+        <div className="sh-feedback-actions">
+          <button className="sh-btn-primary" onClick={() => onShare(dontAsk)} disabled={busy}>{busy ? "..." : "share it"}</button>
+          <button className="sh-btn-secondary" onClick={onCancel} disabled={busy}>cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ThumbsDownDialog({ busy, onCancel, onSend }) {
+  const [comment, setComment] = useState("");
+  return (
+    <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+      <div className="sh-modal sh-feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="sh-fb-down-title">
+        <h2 id="sh-fb-down-title">what was off?</h2>
+        <textarea className="sh-input sh-feedback-text" rows={4} maxLength={FEEDBACK_MAX} value={comment}
+          onChange={(e) => setComment(e.target.value)} placeholder="tell me what went wrong" disabled={busy} autoFocus />
+        {comment.length > FEEDBACK_COUNTER_FROM && <span className="sh-feedback-count">{comment.length}/{FEEDBACK_MAX}</span>}
+        <p>sending this shares this reply and your message before it with me, so I can see what happened.</p>
+        <div className="sh-feedback-actions">
+          <button className="sh-btn-primary" onClick={() => onSend(comment.trim())} disabled={busy}>{busy ? "..." : "send"}</button>
+          <button className="sh-btn-secondary" onClick={onCancel} disabled={busy}>cancel</button>
+        </div>
       </div>
     </div>
   );
@@ -852,6 +967,7 @@ function ThreadSidebar() {
   const { threads, activeThreadId, handleNewThread, handleSelectThread, handleDeleteThread, handleRenameThread, sidebarOpen, view, setView, setSidebarOpen } = useApp();
   const [editingId, setEditingId] = useState(null); const [editTitle, setEditTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [discordOpen, setDiscordOpen] = useState(false);
   function startRename(t) { setEditingId(t.id); setEditTitle(t.title || ""); }
   function saveRename(id) { if (editTitle.trim()) handleRenameThread(id, editTitle.trim()); setEditingId(null); }
   function goChat() { setView("chat"); setSidebarOpen(false); }
@@ -861,7 +977,15 @@ function ThreadSidebar() {
       <div className="sh-sidebar-nav">
         <button className={`sh-nav-item ${view === "chat" ? "sh-nav-item--active" : ""}`} onClick={goChat}>💬 chat</button>
         <button className={`sh-nav-item ${view === "memory" ? "sh-nav-item--active" : ""}`} onClick={goMemory}>🧠 memory</button>
-        <a className="sh-nav-item sh-nav-item--link" href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer">👾 discord</a>
+        <button className="sh-nav-item" onClick={() => setDiscordOpen((o) => !o)} aria-expanded={discordOpen} aria-controls="sh-discord-sub">
+          👾 discord<span className={`sh-nav-chevron ${discordOpen ? "sh-nav-chevron--open" : ""}`} aria-hidden="true">▸</span>
+        </button>
+        {discordOpen && (
+          <div className="sh-nav-sub" id="sh-discord-sub">
+            <a className="sh-nav-subitem" href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer">join the StoneHead server</a>
+            {DISCORD_BOT_INSTALL_URL && <a className="sh-nav-subitem" href={DISCORD_BOT_INSTALL_URL} target="_blank" rel="noopener noreferrer">add the bot to your server</a>}
+          </div>
+        )}
       </div>
       <div className="sh-sidebar-header"><span className="sh-sidebar-title">THREADS</span><button className="sh-new-thread-btn" onClick={handleNewThread}>+ new</button></div>
       <div className="sh-thread-list">
@@ -980,6 +1104,7 @@ function TosModal() {
 
 function ProfilePage() {
   const { user, profile, setShowProfile, setShowSubscription, handleLogout, loadProfile, addToast } = useApp();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
@@ -1000,6 +1125,7 @@ function ProfilePage() {
       addToast(e.message || "couldn't update username");
     } finally { setSavingName(false); }
   }
+  if (confirmingDelete) return <DeleteAccountView onCancel={() => setConfirmingDelete(false)} />;
   return (
     <div className="sh-modal-overlay"><div className="sh-modal sh-profile">
       <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={() => setShowProfile(false)}>×</button></div>
@@ -1043,10 +1169,10 @@ function ProfilePage() {
           </span>
         ))}
       </div>
-      <p className="sh-profile-memory-hint">your liked strains and what Stone Head remembers now live in <strong>memory</strong> (open the menu).</p>
       <div className="sh-profile-actions">
         <button className="sh-btn-primary" onClick={() => { setShowProfile(false); setShowSubscription(true); }}>{user?.is_subscribed ? "manage subscription" : "subscribe"}</button>
         <button className="sh-btn-danger" onClick={handleLogout}>log out</button>
+        <button className="sh-delete-account-link" onClick={() => setConfirmingDelete(true)}>delete my account</button>
       </div>
       {/* The signup notice is only on the register view, which means an
           existing user had no route to either document from inside the app.
@@ -1058,6 +1184,48 @@ function ProfilePage() {
         {" · "}
         <a href="/terms" target="_blank" rel="noopener noreferrer">terms</a>
       </p>
+    </div></div>
+  );
+}
+
+// Same modal as the profile, swapped to a confirm view. The server takes the
+// account from the session and needs the literal word, so this input is the
+// whole confirmation.
+function DeleteAccountView({ onCancel }) {
+  const { user, setShowProfile, handleAccountDeleted } = useApp();
+  const [typed, setTyped] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+  const ready = typed.trim().toLowerCase() === "delete";
+  async function handleDelete() {
+    if (!ready || deleting) return;
+    setDeleting(true); setError("");
+    try {
+      await apiPost("/api/account/delete", { confirm: "delete" });
+      handleAccountDeleted();
+    } catch (e) {
+      setError(e.message || "couldn't delete your account. try again in a sec");
+      setDeleting(false);
+    }
+  }
+  return (
+    <div className="sh-modal-overlay"><div className="sh-modal sh-profile">
+      <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={() => setShowProfile(false)} disabled={deleting}>×</button></div>
+      <div className="sh-delete-account">
+        <h2>delete your account?</h2>
+        <p>this wipes everything: your conversations, what StoneHead remembers, your liked strains, your photo reads, and your login. it can't be undone.</p>
+        <p>one exception: summaries from chats where you turned the data toggle on are kept, with no name, email, or anything that links them back to you.</p>
+        {user?.is_subscribed && <p className="sh-delete-account-warn">heads up: this doesn't cancel billing on the payment page. cancel your subscription there first.</p>}
+        <p>type <strong>delete</strong> to confirm.</p>
+        <input className="sh-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="delete"
+          autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={deleting}
+          onKeyDown={(e) => { if (e.key === "Enter") handleDelete(); }} aria-label="type delete to confirm" />
+        {error && <p className="sh-error">{error}</p>}
+        <div className="sh-profile-actions">
+          <button className="sh-btn-delete" onClick={handleDelete} disabled={!ready || deleting}>{deleting ? "deleting..." : "delete everything"}</button>
+          <button className="sh-btn-secondary" onClick={onCancel} disabled={deleting}>keep my account</button>
+        </div>
+      </div>
     </div></div>
   );
 }

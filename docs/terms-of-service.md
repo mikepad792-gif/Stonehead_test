@@ -1,6 +1,6 @@
 # StoneHead AI — Terms of Service
 
-**Last updated:** September 20, 2026
+**Last updated:** September 24, 2026
 
 Plain language, because you should be able to read this.
 
@@ -92,7 +92,7 @@ If you do these things I may suspend or delete your account.
 
 You're responsible for your login. Don't share it. If someone else gets into your account, tell me.
 
-You can delete your account at any time from the app — everything goes with it. See the Privacy Policy.
+You can delete your account at any time from the app, in your profile. Everything goes with it, with one exception: memory summaries from chats where you turned the data toggle on are kept, with nothing that links them to you. See the Privacy Policy.
 
 ---
 
@@ -100,7 +100,7 @@ You can delete your account at any time from the app — everything goes with it
 
 **What you type stays yours.** You own your messages. You give me permission to store them and send them to the AI providers so the app can function — that's it.
 
-**I don't train AI models on your conversations.** I don't build models and I've never exported anyone's chats to make a dataset.
+**I don't train AI models on your conversations.** I don't build or fine-tune models. The one exception is replies you rate: a thumbs-up you choose to share can become a test case for tuning StoneHead's prompts, and any rating lets me read that one exchange. Nothing you haven't rated is used that way. The Privacy Policy has the details.
 
 I can't make that same promise on behalf of the AI providers your messages pass through, and I've stopped pretending otherwise. The Privacy Policy has the full and specific version of this, including what was true before August 5, 2026 and what changed. It's worth the two minutes.
 

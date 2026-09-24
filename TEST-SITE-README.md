@@ -14,6 +14,12 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 4. Run supabase/migrations/015_photo_reads.sql in the Supabase SQL editor
    before testing photos. Chat works without it; photos don't.
 
+## Database updates
+- `supabase/combined/002-015_all_remaining.sql`: everything after 001, one paste.
+- `supabase/combined/016-017_deletion_and_feedback.sql`: delete-my-account
+  (016) and reply thumbs (017). Run it BEFORE deploying that code: deleting
+  an account and rating replies need it. Chat and profile still load without it.
+
 ## Environment variables
 Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
 OPENROUTER_API_KEY, AI_MODEL, INTERNAL_TASK_SECRET.

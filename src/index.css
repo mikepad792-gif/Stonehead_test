@@ -288,6 +288,27 @@ body {
 }
 .sh-retry-btn:hover { color: var(--text-primary); }
 
+/* Thumbs up / down under a reply: muted until tapped. Indented past the
+   avatar (28px + 8px gap) so they sit left-aligned under the bubble. */
+.sh-feedback-row { display: flex; gap: 2px; margin: -2px 0 4px 36px; }
+.sh-thumb {
+  background: none; border: none; cursor: pointer; color: var(--text-muted);
+  padding: 6px; border-radius: var(--radius-sm); line-height: 0;
+  opacity: 0.7; transition: color 0.2s, opacity 0.2s, background 0.2s;
+}
+.sh-thumb:hover:not(:disabled) { opacity: 1; color: var(--text-secondary); background: var(--bg-surface-raised); }
+.sh-thumb:disabled { cursor: default; }
+.sh-thumb--up, .sh-thumb--up:hover:not(:disabled) { color: var(--green-glow); opacity: 1; }
+.sh-thumb--down, .sh-thumb--down:hover:not(:disabled) { color: #c45050; opacity: 1; }
+.sh-feedback-dialog { display: flex; flex-direction: column; gap: 12px; }
+.sh-feedback-dialog h2 { font-size: 18px; color: var(--text-primary); margin: 0; }
+.sh-feedback-dialog p { font-size: 14px; line-height: 1.5; color: var(--text-secondary); margin: 0; }
+.sh-feedback-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.sh-feedback-check input { accent-color: var(--green-primary); width: 16px; height: 16px; }
+.sh-feedback-text { resize: vertical; min-height: 96px; font-family: var(--font-body); }
+.sh-feedback-count { align-self: flex-end; margin-top: -6px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.sh-feedback-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+
 /* Vibe→plant handoff button (rendered only when the API sends handoff:"plant") */
 .sh-handoff-btn {
   display: block; margin-top: 10px;
@@ -563,6 +584,15 @@ body {
 .sh-nav-item--active { background: var(--bg-surface-raised); color: var(--text-primary); border-color: var(--border-default); }
 /* Anchor variant (discord) — same look as the buttons, no underline */
 .sh-nav-item--link { text-decoration: none; box-sizing: border-box; }
+/* Discord group: the parent toggles two indented links. */
+.sh-nav-chevron { margin-left: auto; font-size: 11px; color: var(--text-muted); transition: transform 0.2s; }
+.sh-nav-chevron--open { transform: rotate(90deg); }
+.sh-nav-sub { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 0 0 4px 36px; text-align: left; }
+.sh-nav-subitem {
+  font-family: var(--font-mono); font-size: 12px; color: var(--text-muted);
+  text-decoration: none; padding: 7px 10px; border-radius: var(--radius-sm); transition: all 0.2s;
+}
+.sh-nav-subitem:hover { color: var(--text-primary); background: var(--bg-surface-raised); }
 
 /* ── Memory page ────────────────────────────── */
 .sh-memory-page { flex: 1; overflow-y: auto; padding: 20px 16px 40px; }
@@ -587,7 +617,6 @@ body {
 .sh-mem-pin:hover { color: var(--green-glow); }
 .sh-mem-remove { background: none; border: none; cursor: pointer; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 6px; padding: 0; transition: color 0.2s; }
 .sh-mem-remove:hover { color: var(--danger, #e06c6c); }
-.sh-profile-memory-hint { font-size: 12px; color: var(--text-muted); line-height: 1.5; margin: 4px 0 8px; }
 
 /* ── SubscriptionPage ───────────────────────── */
 .sh-subscription h2 { font-family: var(--font-mono); font-size: 18px; font-weight: 400; color: var(--text-primary); margin-bottom: 6px; }
@@ -644,6 +673,27 @@ body {
   font-size: 13px; cursor: pointer; transition: all 0.2s;
 }
 .sh-btn-danger:hover { background: rgba(196, 80, 80, 0.1); }
+
+/* Delete account: a quiet link under log out, then a confirm view. */
+.sh-delete-account-link {
+  background: none; border: none; cursor: pointer; align-self: center;
+  color: rgba(196, 80, 80, 0.75); font-family: var(--font-mono); font-size: 12px;
+  padding: 4px 8px; text-decoration: underline; text-underline-offset: 3px;
+}
+.sh-delete-account-link:hover { color: #e05555; }
+.sh-delete-account { display: flex; flex-direction: column; gap: 12px; }
+.sh-delete-account h2 { font-size: 18px; color: var(--text-primary); margin: 0; }
+.sh-delete-account p { font-size: 14px; line-height: 1.5; color: var(--text-secondary); margin: 0; }
+.sh-delete-account strong { color: var(--text-primary); }
+.sh-delete-account-warn { color: #e0a060 !important; }
+.sh-delete-account .sh-profile-actions { margin-top: 4px; }
+.sh-btn-delete {
+  background: #b04444; color: #fff; border: none; padding: 11px 20px;
+  border-radius: var(--radius-sm); font-family: var(--font-mono);
+  font-size: 13px; cursor: pointer; transition: opacity 0.2s;
+}
+.sh-btn-delete:hover:not(:disabled) { opacity: 0.9; }
+.sh-btn-delete:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Auth Screen ────────────────────────────── */
 .sh-auth-screen { display: flex; align-items: center; justify-content: center; height: 100%; padding: 20px; }
