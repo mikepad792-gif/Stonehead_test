@@ -151,14 +151,28 @@ await check("reply to a substance message: 409, nothing saved", async () => {
 await check("bad rating value: 400", async () => {
   assert.equal((await call({ message_id: "r1", rating: "meh" })).statusCode, 400);
 });
-await check("up saves training_ok = true, no comment", async () => {
-  const r = await call({ message_id: "r1", rating: "up", comment: "ignored" });
+await check("up saves training_ok = true with the optional comment", async () => {
+  const r = await call({ message_id: "r1", rating: "up", comment: "  perfect answer  " });
   assert.equal(r.statusCode, 200);
   assert.deepEqual(JSON.parse(r.body), { success: true, rating: "up" });
   assert.equal(row("r1").rating, "up");
   assert.equal(row("r1").training_ok, true);
-  assert.equal(row("r1").comment, null);
+  assert.equal(row("r1").comment, "perfect answer");
   assert.equal(row("r1").thread_id, "t-mine");
+});
+await check("a bare thumbs-up (no comment) saves", async () => {
+  assert.equal((await call({ message_id: "r1", rating: "up" })).statusCode, 200);
+  assert.equal(row("r1").comment, null);
+});
+await check("switching down (with comment) to a bare up clears the old comment", async () => {
+  await call({ message_id: "r1", rating: "down", comment: "bad" });
+  await call({ message_id: "r1", rating: "up" });
+  assert.equal(row("r1").comment, null);
+  assert.equal(row("r1").training_ok, true);
+});
+await check(`${MAX_COMMENT + 1}-character comment on an up: 400, nothing saved`, async () => {
+  assert.equal((await call({ message_id: "r1", rating: "up", comment: "x".repeat(MAX_COMMENT + 1) })).statusCode, 400);
+  assert.equal(db.message_feedback.length, 0);
 });
 await check("down saves the trimmed comment with training_ok = false", async () => {
   await call({ message_id: "r4", rating: "down", comment: "  too long winded  " });
@@ -200,6 +214,7 @@ await check(`${MAX_COMMENT}-character comment: saved`, async () => {
 });
 await check("the log line never contains the comment", async () => {
   await call({ message_id: "r1", rating: "down", comment: "secret-comment-text" });
+  await call({ message_id: "r4", rating: "up", comment: "secret-comment-text" });
   const all = logs.join("\n");
   assert.ok(all.includes('"event":"feedback"'), "missing event log");
   assert.ok(!all.includes("secret-comment-text"), "comment leaked into logs");

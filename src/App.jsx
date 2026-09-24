@@ -3,9 +3,9 @@ import { useState, useEffect, useRef, useCallback, createContext, useContext } f
 const API_BASE = "";
 const DISCORD_INVITE_URL = "https://discord.gg/twJuwv6WT";
 // Discord Developer Portal -> the StoneHead bot -> Installation -> Install Link
-// (guild install, bot + applications.commands). Until it's set, the sidebar
-// just doesn't show "add the bot to your server".
-const DISCORD_BOT_INSTALL_URL = null;
+// (the Discord Provided Link). Scopes and permissions come from the portal's
+// Guild Install settings: bot + applications.commands, permissions 85056.
+const DISCORD_BOT_INSTALL_URL = "https://discord.com/oauth2/authorize?client_id=1549743913261203516";
 // Invite-only deploys (the test site) set REACT_APP_DISABLE_SIGNUP=true at build
 // time to hide the sign-up toggle. The server enforces it too (DISABLE_SIGNUP).
 const SIGNUP_DISABLED = process.env.REACT_APP_DISABLE_SIGNUP === "true";
@@ -902,7 +902,7 @@ function FeedbackThumbs({ message }) {
         aria-pressed={rating === "down"} aria-label={rating === "down" ? "remove thumbs down" : "thumbs down"} title="something was off">
         <ThumbIcon down filled={rating === "down"} />
       </button>
-      {dialog === "up" && <ThumbsUpDialog busy={busy} onCancel={() => setDialog(null)} onShare={(dontAsk) => save("up", dontAsk ? { dont_ask_again: true } : {})} />}
+      {dialog === "up" && <ThumbsUpDialog busy={busy} onCancel={() => setDialog(null)} onShare={(dontAsk, comment) => save("up", { ...(dontAsk ? { dont_ask_again: true } : {}), ...(comment ? { comment } : {}) })} />}
       {dialog === "down" && <ThumbsDownDialog busy={busy} onCancel={() => setDialog(null)} onSend={(comment) => save("down", comment ? { comment } : {})} />}
     </div>
   );
@@ -910,17 +910,21 @@ function FeedbackThumbs({ message }) {
 
 function ThumbsUpDialog({ busy, onCancel, onShare }) {
   const [dontAsk, setDontAsk] = useState(false);
+  const [comment, setComment] = useState("");
   return (
     <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
       <div className="sh-modal sh-feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="sh-fb-up-title">
         <h2 id="sh-fb-up-title">thanks, man.</h2>
         <p>this reply and the message before it may be used to train and improve StoneHead.</p>
+        <textarea className="sh-input sh-feedback-text" rows={3} maxLength={FEEDBACK_MAX} value={comment}
+          onChange={(e) => setComment(e.target.value)} placeholder="what hit right? (optional)" disabled={busy} />
+        {comment.length > FEEDBACK_COUNTER_FROM && <span className="sh-feedback-count">{comment.length}/{FEEDBACK_MAX}</span>}
         <label className="sh-feedback-check">
           <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} disabled={busy} />
           don't show this again
         </label>
         <div className="sh-feedback-actions">
-          <button className="sh-btn-primary" onClick={() => onShare(dontAsk)} disabled={busy}>{busy ? "..." : "share it"}</button>
+          <button className="sh-btn-primary" onClick={() => onShare(dontAsk, comment.trim())} disabled={busy}>{busy ? "..." : "share it"}</button>
           <button className="sh-btn-secondary" onClick={onCancel} disabled={busy}>cancel</button>
         </div>
       </div>

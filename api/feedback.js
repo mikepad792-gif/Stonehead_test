@@ -3,9 +3,10 @@
 // Response: { success: true, rating }
 //
 // Thumbs up / down on one StoneHead reply (migration 017).
-//   up:   training_ok = true, no comment. dont_ask_again also sets
+//   up:   training_ok = true. dont_ask_again also sets
 //         users.skip_training_prompt so later thumbs-ups skip the dialog.
-//   down: optional comment (<= 1000 chars), training_ok = false.
+//   down: training_ok = false.
+//   Either thumb takes an optional comment (<= 1000 chars).
 //   null: removes this user's rating for the reply.
 // Rating a reply is consent to review that one exchange, even in a thread
 // with the data toggle off (see reviewable_feedback in 017).
@@ -44,7 +45,7 @@ export async function handler(event) {
     return errorResponse(400, 'rating must be "up", "down", or null');
   }
   let comment = null;
-  if (rating === "down" && body.comment != null) {
+  if (rating !== null && body.comment != null) {
     if (typeof body.comment !== "string") return errorResponse(400, "comment must be text");
     comment = body.comment.trim() || null;
     if (comment && comment.length > MAX_COMMENT) {
@@ -106,7 +107,7 @@ export async function handler(event) {
         thread_id: thread.id,
         message_id,
         rating,
-        comment: rating === "down" ? comment : null,
+        comment,
         training_ok: rating === "up",
         updated_at: new Date().toISOString(),
       },
