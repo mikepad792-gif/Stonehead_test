@@ -693,7 +693,8 @@
         "nitrogen-deficiency",
         "nitrogen-toxicity",
         "root-rot",
-        "heat-stress"
+        "heat-stress",
+        "broad-russet-mites"
       ],
       "differentiators": [
         {
@@ -715,6 +716,10 @@
         {
           "vs": "heat-stress",
           "tell": "Heat curls leaf edges UP and eases when it cools; overwatering droop tracks a wet medium regardless of temperature."
+        },
+        {
+          "vs": "broad-russet-mites",
+          "tell": "Overwatering droops the whole plant and eases as the pot dries out. Broad/russet mites twist and gloss only the newest top growth and keep getting worse no matter how you water."
         }
       ],
       "clarifying_questions": [
@@ -2608,7 +2613,8 @@
       "confused_with": [
         "spider-mites",
         "boron-deficiency",
-        "heat-stress"
+        "heat-stress",
+        "overwatering"
       ],
       "differentiators": [
         {
@@ -2622,6 +2628,10 @@
         {
           "vs": "heat-stress",
           "tell": "Heat curls leaf edges up broadly and eases when cooled; broad/russet damage is twisted, shiny, or bronzed and keeps worsening regardless of temperature."
+        },
+        {
+          "vs": "overwatering",
+          "tell": "Overwatering droops the whole plant, with firm leaves curling down from the stem and a pot that stays heavy for days. Broad/russet mite damage starts at the newest top growth, which twists and turns glossy or bronzed while the pot dries on its normal schedule."
         }
       ],
       "clarifying_questions": [
