@@ -83,7 +83,7 @@ import {
   fetchSessionMemories,
   formatSessionMemoryBlock,
 } from "../lib/sessionMemory.js";
-import { stripModelTags } from "../lib/sanitize.js";
+import { stripModelTags, stripLongDashes } from "../lib/sanitize.js";
 import {
   PHOTO_ONLY_TEXT,
   formatPhotoReadBlock,
@@ -1175,5 +1175,9 @@ async function callChatModel(aiMessages) {
       .replace(/\s+/g, " ")
       .trim();
   }
+  // Last, so it catches the recovery path above too. The character file asks
+  // him not to use long dashes and the ask does not hold on its own, so the
+  // guarantee lives here, same as the Discord bot (api/strain-lookup.js).
+  reply = stripLongDashes(reply);
   return { ok: true, reply, rawContent, finishReason, aiData };
 }
