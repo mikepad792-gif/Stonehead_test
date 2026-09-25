@@ -7,7 +7,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0e110d" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <title>StoneHead install check</title>
   <style>
     body { background: #0e110d; color: #ece8dc; font: 15px/1.5 -apple-system, Roboto, sans-serif; margin: 0; padding: 16px; }
@@ -42,6 +42,15 @@
 
     (async () => {
       try {
+        // What Chrome's installer sees: it fetches the manifest WITHOUT cookies
+        // unless the link says crossorigin="use-credentials". On a Netlify
+        // Private site, a cookie-less request gets the login page instead.
+        try {
+          const nc = await fetch("/manifest.webmanifest", { cache: "no-store", credentials: "omit", redirect: "manual" });
+          const nct = nc.headers.get("content-type") || "";
+          const okNc = nc.status === 200 && nct.includes("json");
+          row("manifest without cookies", okNc ? "ok" : "bad", okNc ? "200, " + nct : "blocked (status " + nc.status + ", type " + (nc.type || "?") + ", " + nct + "): site privacy is hiding it");
+        } catch (e) { row("manifest without cookies", "bad", "failed: " + e.message); }
         const r = await fetch("/manifest.webmanifest", { cache: "no-store" });
         const ct = r.headers.get("content-type");
         const m = await r.json();
