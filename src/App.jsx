@@ -10,6 +10,34 @@ const DISCORD_BOT_INSTALL_URL = "https://discord.com/oauth2/authorize?client_id=
 // time to hide the sign-up toggle. The server enforces it too (DISABLE_SIGNUP).
 const SIGNUP_DISABLED = process.env.REACT_APP_DISABLE_SIGNUP === "true";
 const AppContext = createContext(null);
+
+// ── Home-screen app ─────────────────────────────────────────────────
+// Chrome fires beforeinstallprompt once, possibly before React mounts, so it
+// is caught here at module load. Saved for the "get the app" item and the
+// one-time banner; the browser's own mini-bar is suppressed.
+window.__shInstallPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  window.__shInstallPrompt = e;
+  window.dispatchEvent(new Event("sh-install-ready"));
+});
+window.addEventListener("appinstalled", () => {
+  window.__shInstallPrompt = null;
+  window.dispatchEvent(new Event("sh-installed"));
+});
+const isStandalone = () =>
+  window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+const isIOS = () =>
+  /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+// There's a way to install from here: a saved Chrome prompt, or iOS's
+// Add to Home Screen. Never inside the installed app itself.
+const installAvailable = () => !isStandalone() && (!!window.__shInstallPrompt || isIOS());
+const isPhone = () => window.matchMedia("(pointer: coarse)").matches;
+// The install banner shows once per device, ever (install is per device).
+const INSTALL_BANNER_KEY = "sh_install_banner_done";
+function installBannerDone() { try { return localStorage.getItem(INSTALL_BANNER_KEY) === "1"; } catch { return false; } }
+function markInstallBannerDone() { try { localStorage.setItem(INSTALL_BANNER_KEY, "1"); } catch {} }
 function useApp() { return useContext(AppContext); }
 
 // Single-flight session refresh: N parallel 401s trigger ONE refresh
@@ -254,6 +282,12 @@ export default function App() {
   // an older version. The server decides (profile-get compares against
   // TOS_VERSION); the client only renders.
   const [tosPending, setTosPending] = useState(false);
+  // Home-screen app: whether there's a way to install, the iOS steps sheet,
+  // and the one-time banner ("unseen" -> "showing" -> "done").
+  const [canInstall, setCanInstall] = useState(() => installAvailable());
+  const [showInstallSheet, setShowInstallSheet] = useState(false);
+  const [installBanner, setInstallBanner] = useState(() => (installBannerDone() ? "done" : "unseen"));
+  const [gotReply, setGotReply] = useState(false); // a live reply arrived this session
 
   function addToast(msg) {
     const id = Date.now();
@@ -268,6 +302,17 @@ export default function App() {
   }, [sessionToken]);
 
   useEffect(() => { if (sessionToken) loadThreads(); }, [activeTab]);
+
+  useEffect(() => {
+    const onReady = () => setCanInstall(installAvailable());
+    const onInstalled = () => {
+      setCanInstall(false); setInstallBanner("done"); setShowInstallSheet(false);
+      addToast("StoneHead's on your home screen.");
+    };
+    window.addEventListener("sh-install-ready", onReady);
+    window.addEventListener("sh-installed", onInstalled);
+    return () => { window.removeEventListener("sh-install-ready", onReady); window.removeEventListener("sh-installed", onInstalled); };
+  }, []);
 
   // §6a — the password-reset link lands here with the tokens in the URL HASH
   // (Supabase verifies on its own domain, then redirects). Keying off the hash
@@ -352,6 +397,20 @@ export default function App() {
     setMessages((p) => p.map((m) => (m.id === messageId ? { ...m, rating } : m)));
     if (rating === "up" && extra.dont_ask_again) setProfile((p) => (p ? { ...p, skip_training_prompt: true } : p));
   }
+  // "get the app": Chrome's saved install prompt (single-use either way), or
+  // the Add to Home Screen steps on iOS.
+  async function handleInstall() {
+    setInstallBanner((b) => (b === "showing" ? "done" : b));
+    const prompt = window.__shInstallPrompt;
+    if (prompt) {
+      window.__shInstallPrompt = null;
+      setCanInstall(installAvailable());
+      try { await prompt.prompt(); await prompt.userChoice; } catch {}
+      return;
+    }
+    if (isIOS()) setShowInstallSheet(true);
+  }
+  function dismissInstallBanner() { setInstallBanner("done"); }
   // Runs after /api/account/delete succeeded: the same cleanup as logging
   // out, then the login screen says goodbye.
   function handleAccountDeleted() {
@@ -442,6 +501,7 @@ export default function App() {
       // right away; rateable is the server's call (never a safety turn).
       setMessages((p) => [...p, { id: data.assistant_message_id || `resp-${Date.now()}`, role: "assistant", content: data.reply, created_at: new Date().toISOString(), handoff: data.handoff || null, handoff_message: data.handoff_message || null, safetyCard: data.safetyCard || null, rateable: data.rateable === true && !!data.assistant_message_id, rating: null }]);
       if (data.usage_remaining !== null && data.usage_remaining !== undefined) setUsageRemaining(data.usage_remaining);
+      setGotReply(true);
       setTimeout(() => loadThreads(), 2000);
     } catch (e) {
       const photoError = photo ? photoErrorReply(e) : null;
@@ -472,7 +532,23 @@ export default function App() {
     catch (e) { addToast("couldn't update data setting"); }
   }
 
-  const ctx = { user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
+  // The one-time install banner. Never on the welcome screen (it would push
+  // the suggestions below the fold), never on a desktop, and never in a
+  // thread with a safety turn: nobody gets an app promo under a crisis
+  // response. A safety turn is a reply with a card, or one the server marked
+  // not rateable (crisis tier 1 has no card).
+  const threadHadSafetyTurn = messages.some((m) => m.role === "assistant" && (m.safetyCard || m.rateable === false));
+  const bannerAllowed = canInstall && view === "chat" && !threadHadSafetyTurn;
+  const bannerEligible = installBanner === "unseen" && bannerAllowed && gotReply && isPhone() &&
+    !showProfile && !showSubscription && !showAgeGate && !tosPending && !showInstallSheet;
+  useEffect(() => {
+    // Marked done the moment it first shows: tap add, tap x, or ignore it,
+    // it never comes back on this device.
+    if (bannerEligible) { setInstallBanner("showing"); markInstallBannerDone(); }
+  }, [bannerEligible]);
+  const showInstallBanner = installBanner === "showing" && bannerAllowed;
+
+  const ctx = { canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
 
   // A recovery link can arrive while a session is still in localStorage, so the
   // reset view wins over the logged-in app until the password is set.
@@ -504,6 +580,7 @@ export default function App() {
         {showAgeGate && <AgeGateModal />}
         {showProfile && <ProfilePage />}
         {showSubscription && <SubscriptionPage />}
+        {showInstallSheet && <InstallSheet onClose={() => setShowInstallSheet(false)} />}
         <div className="sh-layout">
           {sidebarOpen && <div className="sh-sidebar-overlay" onClick={() => setSidebarOpen(false)} />}
           <ThreadSidebar />
@@ -634,7 +711,7 @@ function TabSwitcher() {
 }
 
 function ChatWindow() {
-  const { messages, activeTab, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, addToast } = useApp();
+  const { messages, activeTab, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, addToast, showInstallBanner, handleInstall, dismissInstallBanner } = useApp();
   const [input, setInput] = useState(""); const scrollRef = useRef(null); const textareaRef = useRef(null);
   // Photos are a Talk the Plant feature. The button only exists on that tab,
   // and the server refuses a photo anywhere else.
@@ -715,6 +792,13 @@ function ChatWindow() {
         )}
       </div>
       <div className="sh-input-bar">
+        {showInstallBanner && (
+          <div className="sh-install-banner" role="region" aria-label="install StoneHead">
+            <span className="sh-install-banner-text">📲 put StoneHead on your home screen</span>
+            <button className="sh-install-banner-add" onClick={handleInstall}>add</button>
+            <button className="sh-install-banner-close" onClick={dismissInstallBanner} aria-label="close">✕</button>
+          </div>
+        )}
         {showUsage && <div className="sh-usage-badge">{usageRemaining > 0 ? `${usageRemaining} left today` : "tapped out for today"}</div>}
         {photosOn && (photo || preparing) && (
           <div className="sh-photo-draft">
@@ -968,7 +1052,7 @@ function SuggestionChips({ tab, onChipClick }) {
 }
 
 function ThreadSidebar() {
-  const { threads, activeThreadId, handleNewThread, handleSelectThread, handleDeleteThread, handleRenameThread, sidebarOpen, view, setView, setSidebarOpen } = useApp();
+  const { threads, activeThreadId, handleNewThread, handleSelectThread, handleDeleteThread, handleRenameThread, sidebarOpen, view, setView, setSidebarOpen, canInstall, handleInstall } = useApp();
   const [editingId, setEditingId] = useState(null); const [editTitle, setEditTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [discordOpen, setDiscordOpen] = useState(false);
@@ -990,6 +1074,7 @@ function ThreadSidebar() {
             {DISCORD_BOT_INSTALL_URL && <a className="sh-nav-subitem" href={DISCORD_BOT_INSTALL_URL} target="_blank" rel="noopener noreferrer">add the bot to your server</a>}
           </div>
         )}
+        {canInstall && <button className="sh-nav-item" onClick={() => { setSidebarOpen(false); handleInstall(); }}>📲 get the app</button>}
       </div>
       <div className="sh-sidebar-header"><span className="sh-sidebar-title">THREADS</span><button className="sh-new-thread-btn" onClick={handleNewThread}>+ new</button></div>
       <div className="sh-thread-list">
@@ -1189,6 +1274,26 @@ function ProfilePage() {
         <a href="/terms" target="_blank" rel="noopener noreferrer">terms</a>
       </p>
     </div></div>
+  );
+}
+
+// iOS has no install prompt to call, so this walks through Safari's own
+// Add to Home Screen. The login line matters: a home-screen app on iPhone
+// keeps its own storage, so people sign in once inside it.
+function InstallSheet({ onClose }) {
+  return (
+    <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sh-modal sh-install-sheet" role="dialog" aria-modal="true" aria-labelledby="sh-install-title">
+        <h2 id="sh-install-title">put StoneHead on your home screen</h2>
+        <ol>
+          <li>tap the share button (the square with the arrow)</li>
+          <li>scroll down and tap <strong>Add to Home Screen</strong></li>
+          <li>tap <strong>Add</strong></li>
+        </ol>
+        <p>you'll log in once inside the app. after that it remembers you.</p>
+        <button className="sh-btn-primary" onClick={onClose}>got it</button>
+      </div>
+    </div>
   );
 }
 

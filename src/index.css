@@ -594,6 +594,29 @@ body {
 }
 .sh-nav-subitem:hover { color: var(--text-primary); background: var(--bg-surface-raised); }
 
+/* Home-screen app: iOS steps sheet and the one-time banner above the input. */
+.sh-install-sheet { display: flex; flex-direction: column; gap: 12px; }
+.sh-install-sheet h2 { font-size: 18px; color: var(--text-primary); margin: 0; }
+.sh-install-sheet ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.sh-install-sheet li, .sh-install-sheet p { font-size: 14px; line-height: 1.5; color: var(--text-secondary); margin: 0; }
+.sh-install-sheet strong { color: var(--text-primary); }
+.sh-install-sheet .sh-btn-primary { margin-top: 4px; }
+.sh-install-banner {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+  padding: 6px 6px 6px 12px; border-radius: var(--radius-sm);
+  background: var(--bg-surface-raised); border: 1px solid var(--border-default);
+}
+.sh-install-banner-text { flex: 1; min-width: 0; font-size: 13px; color: var(--text-secondary); }
+.sh-install-banner-add {
+  background: var(--green-primary); color: var(--text-primary); border: none; cursor: pointer;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600; padding: 6px 14px; border-radius: 999px;
+}
+.sh-install-banner-close {
+  background: none; border: none; cursor: pointer; color: var(--text-muted);
+  font-size: 14px; padding: 6px 8px; line-height: 1;
+}
+.sh-install-banner-close:hover { color: var(--text-primary); }
+
 /* ── Memory page ────────────────────────────── */
 .sh-memory-page { flex: 1; overflow-y: auto; padding: 20px 16px 40px; }
 .sh-memory-intro { margin-bottom: 22px; }

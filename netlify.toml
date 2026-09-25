@@ -13,6 +13,20 @@
   node_bundler = "esbuild"
   included_files = ["data/**"]
 
+# Home-screen app. sw.js must never be cached by the browser or the CDN, or
+# a fixed worker can take days to reach people.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+    Service-Worker-Allowed = "/"
+
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+    Cache-Control = "no-cache"
+
 # Security headers for every response.
 # TODO: add a Content-Security-Policy as a follow-up with a report-only
 # rollout — CRA's build emits inline chunks, and a broken CSP is worse
