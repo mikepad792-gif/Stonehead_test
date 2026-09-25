@@ -30,9 +30,13 @@ const isStandalone = () =>
 const isIOS = () =>
   /iphone|ipad|ipod/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-// There's a way to install from here: a saved Chrome prompt, or iOS's
-// Add to Home Screen. Never inside the installed app itself.
-const installAvailable = () => !isStandalone() && (!!window.__shInstallPrompt || isIOS());
+// Android browsers can always install from their own menu. Chrome only
+// hands the page its install prompt after a tap and ~30s on the page, so
+// until then "get the app" shows the menu steps instead of doing nothing.
+const isAndroid = () => /android/i.test(navigator.userAgent);
+// There's a way to install from here: a saved Chrome prompt, iOS's Add to
+// Home Screen, or an Android browser menu. Never inside the installed app.
+const installAvailable = () => !isStandalone() && (!!window.__shInstallPrompt || isIOS() || isAndroid());
 const isPhone = () => window.matchMedia("(pointer: coarse)").matches;
 // The install banner shows once per device, ever (install is per device).
 const INSTALL_BANNER_KEY = "sh_install_banner_done";
@@ -408,7 +412,8 @@ export default function App() {
       try { await prompt.prompt(); await prompt.userChoice; } catch {}
       return;
     }
-    if (isIOS()) setShowInstallSheet(true);
+    if (isIOS()) setShowInstallSheet("ios");
+    else if (isAndroid()) setShowInstallSheet("android");
   }
   function dismissInstallBanner() { setInstallBanner("done"); }
   // Runs after /api/account/delete succeeded: the same cleanup as logging
@@ -580,7 +585,7 @@ export default function App() {
         {showAgeGate && <AgeGateModal />}
         {showProfile && <ProfilePage />}
         {showSubscription && <SubscriptionPage />}
-        {showInstallSheet && <InstallSheet onClose={() => setShowInstallSheet(false)} />}
+        {showInstallSheet && <InstallSheet platform={showInstallSheet} onClose={() => setShowInstallSheet(false)} />}
         <div className="sh-layout">
           {sidebarOpen && <div className="sh-sidebar-overlay" onClick={() => setSidebarOpen(false)} />}
           <ThreadSidebar />
@@ -1278,19 +1283,30 @@ function ProfilePage() {
 }
 
 // iOS has no install prompt to call, so this walks through Safari's own
-// Add to Home Screen. The login line matters: a home-screen app on iPhone
+// Add to Home Screen (Android gets its browser-menu steps the same way when
+// Chrome hasn't handed over its prompt yet). The login line matters: a home-screen app on iPhone
 // keeps its own storage, so people sign in once inside it.
-function InstallSheet({ onClose }) {
+function InstallSheet({ platform, onClose }) {
   return (
     <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="sh-modal sh-install-sheet" role="dialog" aria-modal="true" aria-labelledby="sh-install-title">
         <h2 id="sh-install-title">put StoneHead on your home screen</h2>
-        <ol>
-          <li>tap the share button (the square with the arrow)</li>
-          <li>scroll down and tap <strong>Add to Home Screen</strong></li>
-          <li>tap <strong>Add</strong></li>
-        </ol>
-        <p>you'll log in once inside the app. after that it remembers you.</p>
+        {platform === "android" ? (
+          <ol>
+            <li>tap your browser's menu (the <strong>⋮</strong> in the corner)</li>
+            <li>tap <strong>Install app</strong> or <strong>Add to Home screen</strong></li>
+            <li>tap <strong>Install</strong></li>
+          </ol>
+        ) : (
+          <>
+            <ol>
+              <li>tap the share button (the square with the arrow)</li>
+              <li>scroll down and tap <strong>Add to Home Screen</strong></li>
+              <li>tap <strong>Add</strong></li>
+            </ol>
+            <p>you'll log in once inside the app. after that it remembers you.</p>
+          </>
+        )}
         <button className="sh-btn-primary" onClick={onClose}>got it</button>
       </div>
     </div>
