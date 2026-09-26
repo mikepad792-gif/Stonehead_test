@@ -176,7 +176,16 @@ async function preparePhoto(file) {
 }
 
 // "Oct 26" and "5:00 PM" in the phone's own time zone.
-function fmtDay(iso) { try { return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: iso && iso.length === 10 ? "UTC" : undefined }); } catch { return ""; } }
+// The year only when it isn't this one ("Sep 23, 2027"), so a date a year out
+// never reads like one that already passed.
+function fmtDay(iso) {
+  try {
+    const d = new Date(iso);
+    const utc = iso && iso.length === 10;
+    const sameYear = (utc ? d.getUTCFullYear() : d.getFullYear()) === new Date().getFullYear();
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: utc ? "UTC" : undefined });
+  } catch { return ""; }
+}
 function fmtTime(iso) { try { return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); } catch { return ""; } }
 // A cached quota stops being true at the daily reset (midnight UTC).
 function quotaIsFresh(q) { return !!q && !!q.resets_at && Date.now() < Date.parse(q.resets_at); }
@@ -1455,7 +1464,7 @@ function InstallSheet({ platform, onClose }) {
 // account from the session and needs the literal word, so this input is the
 // whole confirmation.
 function DeleteAccountView({ onCancel }) {
-  const { user, setShowProfile, handleAccountDeleted } = useApp();
+  const { profile, setShowProfile, handleAccountDeleted } = useApp();
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -1478,7 +1487,13 @@ function DeleteAccountView({ onCancel }) {
         <h2>delete your account?</h2>
         <p>this wipes everything: your conversations, what StoneHead remembers, your liked strains, your photo reads, and your login. it can't be undone.</p>
         <p>one exception: summaries from chats where you turned the data toggle on are kept, with no name, email, or anything that links them back to you.</p>
-        {user?.is_subscribed && <p className="sh-delete-account-warn">heads up: this doesn't cancel billing on the payment page. cancel your subscription there first.</p>}
+        {/* Passes are one-time purchases, so there's no billing to cancel. What
+            they do lose is the time left on a pass. */}
+        {profile?.pass_active && (
+          <p className="sh-delete-account-warn">
+            heads up: your pass runs until {profile.subscription_expires ? fmtDay(profile.subscription_expires) : "later"}. deleting your account ends it, and that time is lost. bought it in the last 3 days? email me for a refund before you delete.
+          </p>
+        )}
         <p>type <strong>delete</strong> to confirm.</p>
         <input className="sh-input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="delete"
           autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={deleting}
