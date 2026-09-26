@@ -84,6 +84,7 @@ import {
   formatSessionMemoryBlock,
 } from "../lib/sessionMemory.js";
 import { stripModelTags, stripLongDashes } from "../lib/sanitize.js";
+import { APP_VERSION } from "../src/version.js";
 import {
   PHOTO_ONLY_TEXT,
   formatPhotoReadBlock,
@@ -341,8 +342,8 @@ export async function handler(event) {
     if (belowFloor(ageBand)) {
       console.error("under-13 account:", JSON.stringify({ user_id, thread_id }));
       await supabaseAdmin.from("messages").insert([
-        { thread_id, role: "user", content: userContent, tokens_in: 0, tokens_out: 0 },
-        { thread_id, role: "assistant", content: UNDER_13_REPLY, tokens_in: 0, tokens_out: 0 },
+        { thread_id, role: "user", content: userContent, tokens_in: 0, tokens_out: 0, app_version: APP_VERSION },
+        { thread_id, role: "assistant", content: UNDER_13_REPLY, tokens_in: 0, tokens_out: 0, app_version: APP_VERSION },
       ]);
       return jsonResponse(200, {
         reply: UNDER_13_REPLY,
@@ -959,6 +960,7 @@ export async function handler(event) {
         content_augmented: content_augmented || null,
         tokens_in: 0,
         tokens_out: 0,
+        app_version: APP_VERSION,
       })
       .select("id")
       .single();
@@ -986,6 +988,7 @@ export async function handler(event) {
         content_augmented: null,
         tokens_in,
         tokens_out,
+        app_version: APP_VERSION,
       })
       .select("id")
       .single();

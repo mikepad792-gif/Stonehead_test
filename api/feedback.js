@@ -17,6 +17,7 @@
 import { authenticateRequest, errorResponse, jsonResponse } from "../lib/auth.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { rateableReplyIds } from "../lib/feedbackEligibility.js";
+import { APP_VERSION } from "../src/version.js";
 
 export const MAX_COMMENT = 1000;
 
@@ -110,6 +111,8 @@ export async function handler(event) {
         comment,
         training_ok: rating === "up",
         updated_at: new Date().toISOString(),
+        // The version they rated on; changing the rating later updates it.
+        app_version: APP_VERSION,
       },
       { onConflict: "user_id,message_id" }
     );

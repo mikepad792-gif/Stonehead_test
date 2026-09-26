@@ -49,6 +49,7 @@ This is what makes StoneHead feel like it knows you. It's also the most personal
 Under each StoneHead reply there's a thumbs up and a thumbs down. If you use them, I save:
 - which reply you rated, and whether it was up or down
 - the comment you wrote, if you wrote one (it's optional, on either thumb)
+- which version of StoneHead you were using
 - for a thumbs up, whether you chose "share it" (every saved thumbs-up has), and whether you asked not to see that prompt again
 
 Rating a reply is permission for me to read **that reply and the message you sent right before it**, even in a thread with the data toggle off. Only that one exchange, not the rest of the thread. That's what lets me see what went wrong behind a thumbs down.

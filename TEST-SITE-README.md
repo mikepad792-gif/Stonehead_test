@@ -19,6 +19,8 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 - `supabase/combined/016-017_deletion_and_feedback.sql`: delete-my-account
   (016) and reply thumbs (017). Run it BEFORE deploying that code: deleting
   an account and rating replies need it. Chat and profile still load without it.
+- `supabase/migrations/018_app_version.sql`: stamps the app version on
+  messages, ratings and data-toggle consent. Run it before deploying that code.
 
 ## Environment variables
 Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,

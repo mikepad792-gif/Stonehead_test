@@ -753,6 +753,10 @@ body {
 }
 .sh-profile-legal a { color: var(--text-muted); text-decoration: underline; }
 .sh-profile-legal a:hover { color: var(--green-primary); }
+.sh-profile-version {
+  text-align: center; font-size: 12px; color: var(--text-muted);
+  margin: 6px 0 0; letter-spacing: 0.02em;
+}
 
 /* Resource card (Addendum B1). Attached in code below the message — visually
    distinct from the prose on purpose, so it reads as "this is not StoneHead

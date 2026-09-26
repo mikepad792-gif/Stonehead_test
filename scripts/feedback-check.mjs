@@ -19,6 +19,7 @@ const { supabase, supabaseAdmin } = await import("../lib/supabase.js");
 const { handler, MAX_COMMENT } = await import("../api/feedback.js");
 const { rateableReplyIds, isSafetyTurn } = await import("../lib/feedbackEligibility.js");
 const { UNDER_13_REPLY } = await import("../lib/ageDetect.js");
+const { APP_VERSION } = await import("../src/version.js");
 
 const ME = "user-me", THEM = "user-them";
 const CRISIS_TEXT = "i dont want to be here anymore"; // crisis tier 1, no card
@@ -179,6 +180,12 @@ await check("down saves the trimmed comment with training_ok = false", async () 
   assert.equal(row("r4").rating, "down");
   assert.equal(row("r4").comment, "too long winded");
   assert.equal(row("r4").training_ok, false);
+});
+await check("a rating carries the app version it was made on", async () => {
+  await call({ message_id: "r1", rating: "up" });
+  assert.equal(row("r1").app_version, APP_VERSION);
+  await call({ message_id: "r1", rating: "down" });
+  assert.equal(row("r1").app_version, APP_VERSION);
 });
 await check("a bare thumbs-down (no comment) saves", async () => {
   assert.equal((await call({ message_id: "r4", rating: "down" })).statusCode, 200);

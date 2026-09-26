@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
 import { pickChips, loadRecent, saveRecent } from "./chipPool.js";
+import { APP_VERSION } from "./version.js";
 
 const API_BASE = "";
 const DISCORD_INVITE_URL = "https://discord.gg/twJuwv6WT";
@@ -1269,6 +1270,7 @@ function ProfilePage() {
         {" · "}
         <a href="/terms" target="_blank" rel="noopener noreferrer">terms</a>
       </p>
+      <p className="sh-profile-version">StoneHead v{APP_VERSION}</p>
     </div></div>
   );
 }
