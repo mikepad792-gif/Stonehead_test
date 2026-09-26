@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, createContext, useContext } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
+import { pickChips, loadRecent, saveRecent } from "./chipPool.js";
 
 const API_BASE = "";
 const DISCORD_INVITE_URL = "https://discord.gg/twJuwv6WT";
@@ -212,20 +213,7 @@ function CameraIcon({ size = 18 }) {
 // deep line — the previous set was quote-vending prompts, which taught the
 // exact behavior the giveaway rejects. Chip 3 is the first-contact demo of the
 // voice rewrite: it asks him to bring something, which surfaces a tide pool.
-const VIBE_SUGGESTIONS = [
-  { text: "i don't even know what to say to you", icon: "💭" },
-  { text: "there's something i can't stop thinking about", icon: "🌀" },
-  { text: "what do you think about when nobody's talking to you?", icon: "🗿" },
-  { text: "i keep going back and forth on something", icon: "🔀" },
-];
-const PLANT_SUGGESTIONS = [
-  // §7: 2 strain + 2 grow, each phrased as a real user message. The grow chips
-  // teach what's newly possible (diagnosis + cultivation-about-a-strain).
-  { text: "what's good for a lazy Sunday?", icon: "🛋" },
-  { text: "something that won't make me anxious", icon: "🌿" },
-  { text: "my leaves are turning yellow, help", icon: "🍃" },
-  { text: "is Blue Dream hard to grow?", icon: "🌱" },
-];
+// Suggestion chips now rotate: pools and picker live in src/chipPool.js.
 
 function relativeTime(dateStr) {
   if (!dateStr) return "";
@@ -1041,7 +1029,10 @@ function ThumbsDownDialog({ busy, onCancel, onSend }) {
 }
 
 function SuggestionChips({ tab, onChipClick }) {
-  const chips = tab === "plant" ? PLANT_SUGGESTIONS : VIBE_SUGGESTIONS;
+  // Picked once per tab while this screen is showing, so the set never
+  // reshuffles under someone's thumb. A new empty chat gets a new set.
+  const chips = useMemo(() => pickChips(tab, loadRecent(tab)), [tab]);
+  useEffect(() => { saveRecent(tab, chips.map((c) => c.text)); }, [tab, chips]);
   return (
     <div className="sh-chips-section">
       <span className="sh-chips-label">try asking me about...</span>
