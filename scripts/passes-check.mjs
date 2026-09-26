@@ -119,7 +119,7 @@ function signed(obj, { secret = "whsec_test_fake", base64 = false } = {}) {
 const completed = (over = {}) => ({
   id: "evt_1",
   type: "checkout.session.completed",
-  data: { object: { id: "cs_1", payment_status: "paid", amount_total: 199, currency: "usd", metadata: { user_id: USER, pass: "7day" }, ...over } },
+  data: { object: { id: "cs_1", payment_status: "paid", amount_total: 199, currency: "usd", payment_intent: "pi_1", metadata: { user_id: USER, pass: "7day" }, ...over } },
 });
 
 await check("webhook: bad signature is 400 and grants nothing", async () => {
@@ -139,7 +139,7 @@ await check("webhook: paid checkout grants once, days from the server map", asyn
   grants = [];
   const r = await quiet(() => webhook(signed(completed())));
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(grants, [{ p_user_id: USER, p_session_id: "cs_1", p_pass: "7day", p_days: 7, p_amount_cents: 199, p_currency: "usd" }]);
+  assert.deepEqual(grants, [{ p_user_id: USER, p_session_id: "cs_1", p_pass: "7day", p_days: 7, p_amount_cents: 199, p_currency: "usd", p_payment_intent: "pi_1" }]);
   assert.ok(logs.some((l) => l.includes('"event":"pass_granted"')));
   assert.ok(!logs.join("\n").includes(USER), "user id in logs");
 });
@@ -172,6 +172,53 @@ await check("webhook: a failed grant is 500 so Stripe retries", async () => {
   const r = await quiet(() => webhook(signed(completed())));
   grantResult = { data: { ends_at: "x", duplicate: false }, error: null };
   assert.equal(r.statusCode, 500);
+});
+
+// ── refunds (charge.refunded) ───────────────────────────────────────
+let revokes = [];
+let revokeResult = { data: { revoked: true, pass: "7day" }, error: null };
+rpcRouter = async (fn, args) => {
+  if (fn === "revoke_pass") { revokes.push(args); return revokeResult; }
+  return { data: null, error: null };
+};
+const refundEvent = (charge) => ({ id: "evt_r", type: "charge.refunded", data: { object: { id: "ch_1", payment_intent: "pi_1", refunded: true, ...charge } } });
+
+await check("refund: a full refund takes the pass back by payment intent", async () => {
+  revokes = [];
+  const r = await quiet(() => webhook(signed(refundEvent({}))));
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(revokes, [{ p_payment_intent: "pi_1" }]);
+  assert.ok(logs.some((l) => l.includes('"event":"pass_refunded"')));
+});
+await check("refund: an expanded payment_intent object works too", async () => {
+  revokes = [];
+  await quiet(() => webhook(signed(refundEvent({ payment_intent: { id: "pi_2" } }))));
+  assert.deepEqual(revokes, [{ p_payment_intent: "pi_2" }]);
+});
+await check("refund: a partial refund leaves the pass alone", async () => {
+  revokes = [];
+  const r = await quiet(() => webhook(signed(refundEvent({ refunded: false, amount_refunded: 50 }))));
+  assert.equal(r.statusCode, 200);
+  assert.equal(revokes.length, 0);
+});
+await check("refund: a forged refund (bad signature) revokes nothing", async () => {
+  revokes = [];
+  assert.equal((await quiet(() => webhook(signed(refundEvent({}), { secret: "whsec_wrong" })))).statusCode, 400);
+  assert.equal(revokes.length, 0);
+});
+await check("refund: a failed revoke is 500 so Stripe retries", async () => {
+  revokeResult = { data: null, error: { message: "db down" } };
+  const r = await quiet(() => webhook(signed(refundEvent({}))));
+  revokeResult = { data: { revoked: true, pass: "7day" }, error: null };
+  assert.equal(r.statusCode, 500);
+});
+await check("refund: repeat and unknown refunds are 200 with nothing logged as refunded", async () => {
+  revokeResult = { data: { revoked: false, reason: "already_refunded" }, error: null };
+  assert.equal((await quiet(() => webhook(signed(refundEvent({}))))).statusCode, 200);
+  assert.ok(!logs.some((l) => l.includes("pass_refunded")));
+  revokeResult = { data: { revoked: false, reason: "not_found" }, error: null };
+  assert.equal((await quiet(() => webhook(signed(refundEvent({}))))).statusCode, 200);
+  revokeResult = { data: { revoked: true, pass: "7day" }, error: null };
 });
 
 // ── photo-read and rollover ─────────────────────────────────────────

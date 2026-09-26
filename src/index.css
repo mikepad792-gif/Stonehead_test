@@ -41,7 +41,11 @@ body {
 }
 
 /* ── Root & Layout ──────────────────────────── */
-.sh-root { width: 100%; height: 100dvh; background: var(--bg-primary); display: flex; flex-direction: column; overflow: hidden; }
+/* Pinned to the visible viewport instead of height: 100dvh. In the home-screen
+   app, 100dvh can include the system bars, which made the page one bar taller
+   than the screen and let it scroll the header out of view. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+.sh-root { position: fixed; inset: 0; width: 100%; background: var(--bg-primary); display: flex; flex-direction: column; overflow: hidden; }
 .sh-layout { display: flex; height: 100%; position: relative; }
 .sh-main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
 
@@ -719,7 +723,7 @@ body {
 .sh-btn-delete:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Auth Screen ────────────────────────────── */
-.sh-auth-screen { display: flex; align-items: center; justify-content: center; height: 100%; padding: 20px; }
+.sh-auth-screen { display: flex; align-items: center; justify-content: center; height: 100%; padding: 20px; overflow-y: auto; }
 .sh-auth-card { max-width: 360px; width: 100%; display: flex; flex-direction: column; gap: 28px; }
 .sh-auth-logo { text-align: center; }
 .sh-auth-mascot { width: 120px; height: 120px; object-fit: contain; margin-bottom: 16px; filter: drop-shadow(0 4px 16px rgba(0,0,0,0.4)); }

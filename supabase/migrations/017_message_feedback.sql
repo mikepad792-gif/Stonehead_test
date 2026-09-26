@@ -28,7 +28,11 @@ alter table public.users
 -- Review surface: every rated exchange, with the reply and the user message
 -- right before it. Rating is explicit consent to review that one exchange,
 -- so this view does NOT filter on data_opt_in (see the thumbs-down copy).
-create or replace view public.reviewable_feedback as
+-- Dropped first so this file can be re-run after 018, which adds columns to
+-- this view (create or replace can't take columns away). It's only a view:
+-- 018 rebuilds it with the version columns.
+drop view if exists public.reviewable_feedback;
+create view public.reviewable_feedback as
 select f.id, f.rating, f.comment, f.training_ok, f.created_at,
        t.tab,
        prev.content as user_message,

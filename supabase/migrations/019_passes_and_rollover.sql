@@ -8,6 +8,7 @@
 --   users           rollover bank, its two settle markers, warn_rollover,
 --                   and legacy_pass_until (see below)
 --   photo_reads     which pile each claimed read came from, for refunds
+--   revoke_pass     a fully refunded pass is taken back (Stripe charge.refunded)
 --
 -- Rollover is settled on demand (settle_rollover), never by a scheduled job.
 -- lib/rolloverMath.js is a line-for-line JS copy of the replay, tested by
@@ -29,6 +30,15 @@ create table if not exists public.pass_purchases (
   created_at         timestamptz not null default now()
 );
 create index if not exists idx_pass_purchases_user on public.pass_purchases(user_id, ends_at);
+
+-- Refunds. Added as ALTERs (not in the CREATE above) so re-running this file
+-- on a database that already ran an earlier copy of 019 still adds them.
+--   stripe_payment_intent  what a Stripe refund (charge.refunded) points at
+--   refunded_at            set by revoke_pass; a refunded pass counts for nothing
+alter table public.pass_purchases
+  add column if not exists stripe_payment_intent text,
+  add column if not exists refunded_at           timestamptz;
+create index if not exists idx_pass_purchases_payment_intent on public.pass_purchases(stripe_payment_intent);
 
 create table if not exists public.photo_usage (
   user_id        uuid not null references public.users(id) on delete cascade,
@@ -68,9 +78,12 @@ revoke all on public.photo_usage    from public, anon, authenticated;
 -- Called by the Stripe webhook. Idempotent on the Checkout Session id, so a
 -- webhook retry never grants twice. Stacks: a pass bought while one is active
 -- starts when the current one ends.
+-- The payment intent joined the signature for refunds; drop the older
+-- six-argument version if an earlier copy of this file created it.
+drop function if exists public.grant_pass(uuid, text, text, int, int, text);
 create or replace function public.grant_pass(
   p_user_id uuid, p_session_id text, p_pass text, p_days int,
-  p_amount_cents int, p_currency text
+  p_amount_cents int, p_currency text, p_payment_intent text default null
 )
 returns jsonb
 language plpgsql
@@ -99,15 +112,75 @@ begin
   v_end := v_start + make_interval(days => p_days);
 
   insert into public.pass_purchases
-    (user_id, stripe_session_id, pass, days, amount_cents, currency, starts_at, ends_at)
+    (user_id, stripe_session_id, pass, days, amount_cents, currency, starts_at, ends_at, stripe_payment_intent)
   values
-    (p_user_id, p_session_id, p_pass, p_days, p_amount_cents, p_currency, v_start, v_end);
+    (p_user_id, p_session_id, p_pass, p_days, p_amount_cents, p_currency, v_start, v_end, p_payment_intent);
 
   update public.users
      set is_subscribed = true, subscription_expires = v_end
    where id = p_user_id;
 
   return jsonb_build_object('ends_at', v_end, 'duplicate', false);
+end;
+$$;
+
+-- ── revoke_pass ─────────────────────────────────────────────────────
+-- Called by the Stripe webhook when a pass's payment is fully refunded.
+-- Marks the purchase refunded, then rebuilds the user's remaining passes in
+-- purchase order so a pass stacked after the refunded one moves up to fill
+-- the gap (each starts at its purchase time or when the one before it ends,
+-- whichever is later, same as grant_pass). The account's end date and
+-- is_subscribed follow. Idempotent: a second refund event changes nothing.
+-- Rollover already earned is kept (it has no cash value and is capped).
+create or replace function public.revoke_pass(p_payment_intent text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_purchase record;
+  v_legacy   timestamptz;
+  v_prev_end timestamptz;
+  v_start    timestamptz;
+  v_end      timestamptz;
+  r          record;
+begin
+  if p_payment_intent is null or p_payment_intent = '' then
+    return jsonb_build_object('revoked', false, 'reason', 'no_payment_intent');
+  end if;
+  select id, user_id, pass, refunded_at into v_purchase
+    from public.pass_purchases where stripe_payment_intent = p_payment_intent
+   limit 1;
+  if not found then
+    return jsonb_build_object('revoked', false, 'reason', 'not_found');
+  end if;
+  if v_purchase.refunded_at is not null then
+    return jsonb_build_object('revoked', false, 'reason', 'already_refunded', 'pass', v_purchase.pass);
+  end if;
+
+  select legacy_pass_until into v_legacy
+    from public.users where id = v_purchase.user_id for update;
+
+  update public.pass_purchases set refunded_at = now() where id = v_purchase.id;
+
+  v_prev_end := v_legacy;
+  for r in select id, days, created_at from public.pass_purchases
+            where user_id = v_purchase.user_id and refunded_at is null
+            order by created_at, id
+  loop
+    v_start := greatest(r.created_at, coalesce(v_prev_end, r.created_at));
+    v_end := v_start + make_interval(days => r.days);
+    update public.pass_purchases set starts_at = v_start, ends_at = v_end where id = r.id;
+    v_prev_end := v_end;
+  end loop;
+
+  update public.users
+     set subscription_expires = v_prev_end,
+         is_subscribed = coalesce(v_prev_end > now(), false)
+   where id = v_purchase.user_id;
+
+  return jsonb_build_object('revoked', true, 'pass', v_purchase.pass, 'ends_at', v_prev_end);
 end;
 $$;
 
@@ -130,6 +203,7 @@ as $$
          or exists (
            select 1 from public.pass_purchases pp
             where pp.user_id = p_user_id
+              and pp.refunded_at is null
               and pp.starts_at < ((p_day + 1)::timestamp at time zone 'utc')
               and pp.ends_at   > (p_day::timestamp at time zone 'utc')
          )
@@ -225,9 +299,10 @@ begin
     'rollover', coalesce(v_roll, 0),
     -- Has a pass (or is a founder) right now.
     'earns_rollover', (select u.is_founder
-                                  or u.legacy_pass_until > now()
+                                  or (u.legacy_pass_until is not null and u.legacy_pass_until > now())
                                   or exists (select 1 from public.pass_purchases pp
                                               where pp.user_id = p_user_id
+                                                and pp.refunded_at is null
                                                 and pp.starts_at <= now() and pp.ends_at > now())
                              from public.users u where u.id = p_user_id),
     'next_halving', v_next,
@@ -337,8 +412,10 @@ $$;
 
 -- Service role only, every function. PUBLIC is in the list on purpose:
 -- Postgres grants EXECUTE on new functions to PUBLIC by default.
-revoke all on function public.grant_pass(uuid, text, text, int, int, text) from public, anon, authenticated;
-grant execute on function public.grant_pass(uuid, text, text, int, int, text) to service_role;
+revoke all on function public.grant_pass(uuid, text, text, int, int, text, text) from public, anon, authenticated;
+grant execute on function public.grant_pass(uuid, text, text, int, int, text, text) to service_role;
+revoke all on function public.revoke_pass(text) from public, anon, authenticated;
+grant execute on function public.revoke_pass(text) to service_role;
 revoke all on function public.paid_on(uuid, date) from public, anon, authenticated;
 grant execute on function public.paid_on(uuid, date) to service_role;
 revoke all on function public.settle_rollover(uuid, int) from public, anon, authenticated;

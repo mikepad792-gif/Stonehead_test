@@ -16,6 +16,8 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 
 ## Database updates
 - `supabase/combined/002-015_all_remaining.sql`: everything after 001, one paste.
+- `supabase/combined/016-019_all_2.0_and_2.1.sql`: 016 through 019 in one paste
+  (safe to re-run, safe if some were already run). Easiest option.
 - `supabase/combined/016-017_deletion_and_feedback.sql`: delete-my-account
   (016) and reply thumbs (017). Run it BEFORE deploying that code: deleting
   an account and rating replies need it. Chat and profile still load without it.
@@ -28,8 +30,8 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 ## Passes (Stripe, test mode on this site)
 Netlify env: STRIPE_SECRET_KEY (sk_test_...), STRIPE_WEBHOOK_SECRET (whsec_...),
 STRIPE_PRICE_7DAY, STRIPE_PRICE_30DAY, and SITE_URL set to this site. Stripe
-webhook endpoint: https://<this site>/api/stripe/webhook, event
-checkout.session.completed. Test card: 4242 4242 4242 4242.
+webhook endpoint: https://<this site>/api/stripe/webhook, events
+checkout.session.completed and charge.refunded (a full refund takes the pass back). Test card: 4242 4242 4242 4242.
 
 ## Environment variables
 Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,

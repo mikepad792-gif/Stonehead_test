@@ -888,7 +888,7 @@ function ChatWindow() {
             </div>
             <div className="sh-welcome-bubble">
               <span className="sh-welcome-spark" aria-hidden="true">✦</span>
-              <p className="sh-welcome-text">{activeTab === "vibe" ? "hey... pull up a chair. what's on your mind?" : "yo what's good... let's talk about the plant. you can ask me about growing too, not just what to smoke. if something on your plant looks off, send me a pic."}</p>
+              <p className="sh-welcome-text">{activeTab === "vibe" ? "hey... pull up a chair. what's on your mind?" : "what's good... ask me anything about the plant. if yours looks off, send me a pic."}</p>
             </div>
             <SuggestionChips tab={activeTab} onChipClick={(t) => handleSendMessage(t)} />
           </div>
@@ -1385,7 +1385,7 @@ function ProfilePage() {
           {(photoQuota.earns_rollover || photoQuota.rollover > 0) && (
             <p>{photoQuota.rollover} rollover · half expire {fmtDay(photoQuota.next_halving)}</p>
           )}
-          {!photoQuota.earns_rollover && <p className="sh-profile-muted">pass holders keep unused photos as rollover</p>}
+          {!photoQuota.earns_rollover && <p className="sh-profile-muted">with a pass, each day you don't use all your photos adds 1 rollover photo</p>}
         </div>
       )}
       <div className="sh-profile-section sh-profile-settings">
@@ -1667,7 +1667,7 @@ function SubscriptionPage() {
         <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={() => setShowSubscription(false)} disabled={!!busy}>×</button></div>
         <h2 id="sh-pass-title">{active ? "get more time" : "get a pass"}</h2>
         <p className="sh-sub-desc">
-          unlimited messages{limits ? `, ${limits.pass} photos a day` : ", more photos a day"}, and you keep unused photos as rollover.
+          unlimited messages{limits ? `, ${limits.pass} photos a day` : ", more photos a day"}, and 1 rollover photo for each day you don't use them all.
           {active && profile?.subscription_expires ? ` your pass runs until ${fmtDay(profile.subscription_expires)}; a new one starts after that.` : ""}
         </p>
         <div className="sh-pass-cards">
