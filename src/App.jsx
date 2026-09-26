@@ -102,6 +102,7 @@ async function apiCall(endpoint, options = {}, isRetry = false) {
     const err = new Error(parsed.error);
     err.status = res.status;
     err.code = parsed.code || null;
+    err.data = parsed; // e.g. the photo quota on a rollover_confirm 409
     throw err;
   }
   return parsed;
@@ -173,6 +174,22 @@ async function preparePhoto(file) {
     decoded.done();
   }
 }
+
+// "Oct 26" and "5:00 PM" in the phone's own time zone.
+function fmtDay(iso) { try { return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: iso && iso.length === 10 ? "UTC" : undefined }); } catch { return ""; } }
+function fmtTime(iso) { try { return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); } catch { return ""; } }
+// A cached quota stops being true at the daily reset (midnight UTC).
+function quotaIsFresh(q) { return !!q && !!q.resets_at && Date.now() < Date.parse(q.resets_at); }
+function photoCountLine(q) {
+  if (!q) return null;
+  const n = q.remaining_today;
+  let line = `${n} photo${n === 1 ? "" : "s"} left today · resets at ${fmtTime(q.resets_at)}`;
+  if (q.rollover > 0) line += ` · ${q.rollover} rollover`;
+  return line;
+}
+const ROLLOVER_OK_KEY = (threadId) => `sh_rollover_ok_${threadId}`;
+function rolloverOkForThread(threadId) { try { return !!threadId && localStorage.getItem(ROLLOVER_OK_KEY(threadId)) === "1"; } catch { return false; } }
+function markRolloverOkForThread(threadId) { try { if (threadId) localStorage.setItem(ROLLOVER_OK_KEY(threadId), "1"); } catch {} }
 
 // What StoneHead says when a photo turn fails. `final` means retrying the
 // same photo can't work, so the error bubble offers no retry button.
@@ -268,7 +285,13 @@ export default function App() {
   const [appLoading, setAppLoading] = useState(true);
   const [profile, setProfile] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [photosRemaining, setPhotosRemaining] = useState(null); // photo reads left today, once the server has said
+  // The photo quota (migration 019): { daily_limit, used_today, remaining_today,
+  // rollover, earns_rollover, next_halving, resets_at }, from profile-get and
+  // refreshed by every photo-read response.
+  const [photoQuota, setPhotoQuota] = useState(null);
+  const photosRemaining = photoQuota && quotaIsFresh(photoQuota) ? photoQuota.remaining_today : null;
+  // The rollover warning card: { remaining, threadId, onOkay } while open.
+  const [rolloverAsk, setRolloverAsk] = useState(null);
   const [loadingNote, setLoadingNote] = useState(null); // a word next to the typing dots ("looking at the photo...")
   const [recoveryToken, setRecoveryToken] = useState(null); // set from the reset-email hash
   // Owes an acknowledgement of the CURRENT terms — never accepted, or accepted
@@ -326,6 +349,38 @@ export default function App() {
     }
   }, []);
 
+  // Back from Stripe Checkout (?paid=1 or ?paid=0). The pass is granted by
+  // the webhook, a moment after the redirect, so wait for the end date to
+  // move (up to ~20s) before saying so. The flag leaves the URL either way.
+  useEffect(() => {
+    if (!sessionToken) return;
+    const params = new URLSearchParams(window.location.search);
+    const paid = params.get("paid");
+    if (paid === null) return;
+    params.delete("paid");
+    const rest = params.toString();
+    window.history.replaceState({}, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
+    if (paid !== "1") return;
+    let prev = null;
+    try { prev = sessionStorage.getItem("sh_prev_expires"); sessionStorage.removeItem("sh_prev_expires"); } catch {}
+    let cancelled = false;
+    (async () => {
+      for (let i = 0; i < 10 && !cancelled; i++) {
+        try {
+          const p = await apiGet("/api/profile/get");
+          if (p.pass_active && p.subscription_expires && p.subscription_expires !== prev) {
+            await loadProfile();
+            addToast(`you're set until ${fmtDay(p.subscription_expires)}`);
+            return;
+          }
+        } catch (e) {}
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      if (!cancelled) addToast("payment's still processing. it'll show up in a minute");
+    })();
+    return () => { cancelled = true; };
+  }, [sessionToken]);
+
   async function loadProfile() {
     try {
       const p = await apiGet("/api/profile/get");
@@ -333,6 +388,7 @@ export default function App() {
       setUser({ user_id: p.user_id, username: p.username, is_subscribed: p.is_subscribed, age_verified: p.age_verified, is_founder: p.is_founder, founder_number: p.founder_number, badges: p.badges || [] });
       setUsageRemaining(p.usage_remaining ?? null);
       setTosPending(p.tos_pending === true);
+      if (p.photos) setPhotoQuota(p.photos);
     } catch (e) { handleLogout(); }
   }
   async function loadThreads() {
@@ -382,6 +438,20 @@ export default function App() {
     setSessionToken(null); setUser(null); setProfile(null);
     setThreads([]); setMessages([]); setActiveThreadId(null);
     setTosPending(false);
+  }
+  // Show the rollover card, unless the user turned the warning off (on the
+  // account) or okayed rollover for this thread (on this device).
+  function askRollover({ remaining, threadId, onOkay }) {
+    if (profile && profile.warn_rollover === false) { onOkay(); return; }
+    if (rolloverOkForThread(threadId)) { onOkay(); return; }
+    setRolloverAsk({ remaining, threadId, onOkay });
+  }
+  // The two profile toggles. Optimistic, reverted if the save fails.
+  async function saveSetting(field, value) {
+    const before = profile ? profile[field] : undefined;
+    setProfile((p) => (p ? { ...p, [field]: value } : p));
+    try { await apiPost("/api/profile/settings", { [field]: value }); }
+    catch (e) { setProfile((p) => (p ? { ...p, [field]: before } : p)); addToast("couldn't save that. try again"); }
   }
   // Thumbs up / down on a reply. rating null removes it. Throws on failure so
   // the dialog can stay open; the thumb only changes once the server saved.
@@ -461,14 +531,15 @@ export default function App() {
       try { const data = await apiPost("/api/threads/create", { tab }); threadId = data.thread_id; setActiveThreadId(threadId); loadThreads(); }
       catch (e) { addToast("couldn't start thread"); return; }
     }
-    setMessages((p) => [...p, { id: `temp-${Date.now()}`, role: "user", content: text, created_at: new Date().toISOString(), ...(photo ? { photo: true, photoUrl: photo.previewUrl } : {}) }]);
+    const tempId = `temp-${Date.now()}`;
+    setMessages((p) => [...p, { id: tempId, role: "user", content: text, created_at: new Date().toISOString(), ...(photo ? { photo: true, photoUrl: photo.previewUrl } : {}) }]);
     setLoading(true);
     let photoReadId = photo ? photo.photoReadId || null : null;
     try {
       if (photo && !photoReadId) {
         setLoadingNote("looking at the photo...");
-        const read = await apiPost("/api/plant/photo-read", { thread_id: threadId, image: photo.dataUrl, caption: text });
-        if (typeof read.photos_remaining === "number") setPhotosRemaining(read.photos_remaining);
+        const read = await apiPost("/api/plant/photo-read", { thread_id: threadId, image: photo.dataUrl, caption: text, ...(photo.allowRollover ? { allow_rollover: true } : {}) });
+        if (read.photos) setPhotoQuota(read.photos);
         // "skipped" (a safety intercept on the words, or out of messages) has
         // no read id. The turn still goes to chat-send, as plain text, and
         // chat-send answers it the way it answers any other message.
@@ -498,6 +569,19 @@ export default function App() {
       setGotReply(true);
       setTimeout(() => loadThreads(), 2000);
     } catch (e) {
+      if (e && e.data && e.data.photos) setPhotoQuota(e.data.photos);
+      // The next photo would come out of rollover (say, photos used on another
+      // device since the quota was cached). Nothing was used: take the bubble
+      // back and ask, and "okay" resends the same photo with allow_rollover.
+      if (photo && e && e.code === "rollover_confirm") {
+        setMessages((p) => p.filter((m) => m.id !== tempId));
+        askRollover({
+          remaining: e.data?.photos?.rollover ?? 0,
+          threadId,
+          onOkay: () => handleSendMessage(text, { ...opts, threadId, tab, photo: { ...photo, allowRollover: true } }),
+        });
+        return;
+      }
       const photoError = photo ? photoErrorReply(e) : null;
       // A photo turn that failed AFTER its read keeps the read id, so the
       // retry button goes straight to the send instead of paying again.
@@ -542,7 +626,7 @@ export default function App() {
   }, [bannerEligible]);
   const showInstallBanner = installBanner === "showing" && bannerAllowed;
 
-  const ctx = { canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
+  const ctx = { photoQuota, askRollover, saveSetting, setProfile, canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
 
   // A recovery link can arrive while a session is still in localStorage, so the
   // reset view wins over the logged-in app until the password is set.
@@ -574,6 +658,7 @@ export default function App() {
         {showAgeGate && <AgeGateModal />}
         {showProfile && <ProfilePage />}
         {showSubscription && <SubscriptionPage />}
+        {rolloverAsk && <RolloverCard ask={rolloverAsk} onClose={() => setRolloverAsk(null)} />}
         {showInstallSheet && <InstallSheet platform={showInstallSheet} onClose={() => setShowInstallSheet(false)} />}
         <div className="sh-layout">
           {sidebarOpen && <div className="sh-sidebar-overlay" onClick={() => setSidebarOpen(false)} />}
@@ -705,7 +790,7 @@ function TabSwitcher() {
 }
 
 function ChatWindow() {
-  const { messages, activeTab, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, addToast, showInstallBanner, handleInstall, dismissInstallBanner } = useApp();
+  const { messages, activeTab, activeThreadId, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, photoQuota, askRollover, addToast, showInstallBanner, handleInstall, dismissInstallBanner } = useApp();
   const [input, setInput] = useState(""); const scrollRef = useRef(null); const textareaRef = useRef(null);
   // Photos are a Talk the Plant feature. The button only exists on that tab,
   // and the server refuses a photo anywhere else.
@@ -718,13 +803,35 @@ function ChatWindow() {
   }
   // Leaving the tab drops an unsent photo.
   useEffect(() => { if (!photosOn) discardPhoto(); }, [photosOn]);
+  // Set when the user okayed a rollover photo before picking it; the photo
+  // then carries allow_rollover to the server.
+  const allowRolloverRef = useRef(false);
+  function openPicker(allowRollover) {
+    allowRolloverRef.current = !!allowRollover;
+    if (fileRef.current) fileRef.current.click();
+  }
+  // The camera button checks the cached quota first. A stale quota (past the
+  // daily reset) or photos left today: straight to the picker. Only rollover
+  // left: the warning card, unless it's been turned off. Nothing left: say
+  // when more arrive. The server still has the final say either way.
+  function handleCameraTap() {
+    const q = photoQuota;
+    if (!quotaIsFresh(q) || q.remaining_today > 0) { openPicker(false); return; }
+    if (q.rollover > 0) {
+      askRollover({ remaining: q.rollover, threadId: activeThreadId, onOkay: () => openPicker(true) });
+      return;
+    }
+    addToast(`that's all the photos for today. more at ${fmtTime(q.resets_at)}`);
+  }
   async function handlePickPhoto(e) {
     const file = e.target.files && e.target.files[0];
     e.target.value = ""; // picking the same file twice should still fire
     if (!file) return;
+    const allowRollover = allowRolloverRef.current;
+    allowRolloverRef.current = false;
     setPreparing(true);
     try {
-      const prepared = await preparePhoto(file);
+      const prepared = { ...(await preparePhoto(file)), ...(allowRollover ? { allowRollover: true } : {}) };
       setPhoto((p) => { if (p && p.previewUrl) URL.revokeObjectURL(p.previewUrl); return prepared; });
     } catch (err) {
       addToast(err && err.message === "too_big" ? "that photo's too big. try a screenshot of it" : "couldn't open that photo. try a jpg or a screenshot");
@@ -754,6 +861,19 @@ function ChatWindow() {
   function handleKeyDown(e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSubmit(); } }
   function handleTextareaChange(e) { setInput(e.target.value); const el = e.target; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 130) + "px"; }
   const showSuggestions = messages.length === 0;
+  // The photo count sits under StoneHead's reply to the MOST RECENT photo only,
+  // so an older count is never left on screen to go stale. Plant tab only.
+  const latestPhotoReplyIndex = useMemo(() => {
+    if (activeTab !== "plant") return -1;
+    let lastPhoto = -1;
+    messages.forEach((m, i) => { if (m.role === "user" && m.photo) lastPhoto = i; });
+    if (lastPhoto < 0) return -1;
+    for (let i = lastPhoto + 1; i < messages.length; i++) {
+      if (messages[i].role === "assistant") return messages[i].isError ? -1 : i;
+      if (messages[i].role === "user") return -1;
+    }
+    return -1;
+  }, [messages, activeTab]);
   const showUsage = usageRemaining !== null && usageRemaining !== undefined;
   return (
     <div className="sh-chat-window">
@@ -775,6 +895,7 @@ function ChatWindow() {
         )}
         {messages.map((msg, i) => (
           <MessageBubble key={msg.id} message={msg} tab={activeTab}
+            photoLine={i === latestPhotoReplyIndex ? photoCountLine(photoQuota) : null}
             onRetry={msg.isError && !msg.noRetry && messages[i - 1] ? () => handleSendMessage(messages[i - 1].content, msg.retryPhoto ? { photo: msg.retryPhoto } : {}) : null} />
         ))}
         {loading && (
@@ -815,7 +936,7 @@ function ChatWindow() {
               {/* Not disabled at 0 left: that count goes stale overnight in an
                   open tab. The draft shows the count, and the server has the
                   final say (photo_limit). */}
-              <button type="button" className="sh-attach-btn" onClick={() => fileRef.current && fileRef.current.click()}
+              <button type="button" className="sh-attach-btn" onClick={handleCameraTap}
                 disabled={loading || preparing}
                 aria-label="Add a photo of your plant"
                 title="Add a photo of your plant">
@@ -902,7 +1023,7 @@ function SafetyCard({ card }) {
   );
 }
 
-function MessageBubble({ message, tab, onRetry }) {
+function MessageBubble({ message, tab, onRetry, photoLine }) {
   const { handleHandoffClick } = useApp();
   const isUser = message.role === "user";
   // A photo sent with no words is stored as PHOTO_ONLY_TEXT. Show the photo
@@ -930,6 +1051,7 @@ function MessageBubble({ message, tab, onRetry }) {
     </div>
     {/* Only on real, stored model replies the server marked rateable: never
         a greeting, limit or error bubble, and never a safety turn. */}
+    {!isUser && photoLine && <p className="sh-photo-count-line">{photoLine}</p>}
     {!isUser && message.rateable && !message.safetyCard && !message.isError && <FeedbackThumbs message={message} />}
     </>
   );
@@ -1189,7 +1311,8 @@ function TosModal() {
 }
 
 function ProfilePage() {
-  const { user, profile, setShowProfile, setShowSubscription, handleLogout, loadProfile, addToast } = useApp();
+  const { user, profile, setShowProfile, setShowSubscription, handleLogout, loadProfile, addToast, photoQuota, saveSetting } = useApp();
+  const passActive = !!profile?.pass_active;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -1237,7 +1360,7 @@ function ProfilePage() {
             <button className="sh-username-edit-btn" onClick={startEditName} title="edit username" aria-label="edit username">✎</button>
           </div>
         )}
-        <span className={`sh-sub-badge ${user?.is_subscribed ? "sh-sub-badge--active" : ""}`}>{user?.is_subscribed ? "subscribed" : "free tier"}</span>
+        <span className={`sh-sub-badge ${passActive ? "sh-sub-badge--active" : ""}`}>{passActive ? (profile?.subscription_expires ? `pass active until ${fmtDay(profile.subscription_expires)}` : "pass active") : "free tier"}</span>
         {user?.is_founder && (
           <span className="sh-founder-badge" title={`OG Sesher #${user.founder_number}`}>
             ★ og sesher{user.founder_number ? ` #${user.founder_number}` : ""}
@@ -1255,8 +1378,30 @@ function ProfilePage() {
           </span>
         ))}
       </div>
+      {photoQuota && (
+        <div className="sh-profile-section sh-profile-photos">
+          <h3>PHOTOS</h3>
+          <p>{photoQuota.daily_limit} per day · {quotaIsFresh(photoQuota) ? photoQuota.remaining_today : photoQuota.daily_limit} left today</p>
+          {(photoQuota.earns_rollover || photoQuota.rollover > 0) && (
+            <p>{photoQuota.rollover} rollover · half expire {fmtDay(photoQuota.next_halving)}</p>
+          )}
+          {!photoQuota.earns_rollover && <p className="sh-profile-muted">pass holders keep unused photos as rollover</p>}
+        </div>
+      )}
+      <div className="sh-profile-section sh-profile-settings">
+        <label className="sh-setting">
+          <span>warn before using a rollover photo</span>
+          <input type="checkbox" role="switch" checked={profile?.warn_rollover !== false}
+            onChange={(e) => saveSetting("warn_rollover", e.target.checked)} />
+        </label>
+        <label className="sh-setting">
+          <span>ask before sharing rated replies for training</span>
+          <input type="checkbox" role="switch" checked={!profile?.skip_training_prompt}
+            onChange={(e) => saveSetting("skip_training_prompt", !e.target.checked)} />
+        </label>
+      </div>
       <div className="sh-profile-actions">
-        <button className="sh-btn-primary" onClick={() => { setShowProfile(false); setShowSubscription(true); }}>{user?.is_subscribed ? "manage subscription" : "subscribe"}</button>
+        <button className="sh-btn-primary" onClick={() => { setShowProfile(false); setShowSubscription(true); }}>{passActive ? "get more time" : "get a pass"}</button>
         <button className="sh-btn-danger" onClick={handleLogout}>log out</button>
         <button className="sh-delete-account-link" onClick={() => setConfirmingDelete(true)}>delete my account</button>
       </div>
@@ -1495,53 +1640,89 @@ function RecentSessionsSection({ onPinned }) {
   );
 }
 
+// The pass picker (2.1). One-time Stripe purchases; buying while a pass is
+// active adds the time after it. The pass itself is granted by the Stripe
+// webhook, so this page only ever sends people to Checkout.
 function SubscriptionPage() {
-  const { setShowSubscription, loadProfile, addToast } = useApp();
-  const [code, setCode] = useState(null); const [expiresAt, setExpiresAt] = useState(null);
-  const [paymentUrl, setPaymentUrl] = useState(null); const [generating, setGenerating] = useState(false); const [copied, setCopied] = useState(false);
-  const [checking, setChecking] = useState(false);
-  async function generateCode() {
-    setGenerating(true);
-    try { const data = await apiPost("/api/subscription/generate-code", {}); setCode(data.payment_code); setExpiresAt(data.expires_at); setPaymentUrl(data.payment_url); }
-    catch (e) {} finally { setGenerating(false); }
-  }
-  function copyCode() { if (code) { navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } }
-  // Payment happens on an external page — nothing pushes the new state back
-  // into this client, so refresh on close (when a code was generated this
-  // session) and offer an explicit "I paid" refresh.
-  function handleClose() {
-    if (code) loadProfile();
-    setShowSubscription(false);
-  }
-  async function checkPaid() {
-    setChecking(true);
+  const { setShowSubscription, profile, addToast } = useApp();
+  const [busy, setBusy] = useState(null); // the pass being bought
+  const active = !!profile?.pass_active;
+  const limits = profile?.photo_limits || null;
+  async function buy(pass) {
+    if (busy) return;
+    setBusy(pass);
     try {
-      const p = await apiGet("/api/profile/get");
-      await loadProfile();
-      if (p.is_subscribed) { setShowSubscription(false); addToast("you're in — no more daily cap"); }
-      else { addToast("not seeing it yet... give it a sec and try again"); }
-    } catch (e) { addToast("couldn't check — try again"); }
-    finally { setChecking(false); }
+      const { url } = await apiPost("/api/checkout/create", { pass });
+      // So the return trip can tell when the new end date has landed.
+      try { sessionStorage.setItem("sh_prev_expires", profile?.subscription_expires || ""); } catch {}
+      window.location.href = url;
+    } catch (e) {
+      addToast(e.message || "couldn't start checkout. try again in a sec");
+      setBusy(null);
+    }
   }
   return (
-    <div className="sh-modal-overlay"><div className="sh-modal sh-subscription">
-      <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={handleClose}>×</button></div>
-      <h2>subscribe to Stone Head</h2>
-      <p className="sh-sub-price">$8/month — what you see is what you pay</p>
-      <p className="sh-sub-desc">unlimited messages, no daily cap. just you and Stone Head, as long as you want.</p>
-      {!code ? (
-        <button className="sh-btn-primary" onClick={generateCode} disabled={generating}>{generating ? "generating..." : "get your payment code"}</button>
-      ) : (
-        <div className="sh-code-section">
-          <p className="sh-code-label">your payment code:</p>
-          <div className="sh-code-box" onClick={copyCode}><code>{code}</code><span className="sh-copy-hint">{copied ? "copied!" : "click to copy"}</span></div>
-          {expiresAt && <p className="sh-code-expires">expires {new Date(expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
-          {paymentUrl && <a href={paymentUrl} target="_blank" rel="noopener noreferrer" className="sh-btn-primary sh-payment-link">go to payment page</a>}
-          <p className="sh-code-instructions">copy the code, head to the payment page, enter it with your payment info. your account activates automatically.</p>
-          <button className="sh-btn-secondary" onClick={checkPaid} disabled={checking}>{checking ? "checking..." : "I paid — refresh my account"}</button>
+    <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !busy) setShowSubscription(false); }}>
+      <div className="sh-modal sh-subscription" role="dialog" aria-modal="true" aria-labelledby="sh-pass-title">
+        <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={() => setShowSubscription(false)} disabled={!!busy}>×</button></div>
+        <h2 id="sh-pass-title">{active ? "get more time" : "get a pass"}</h2>
+        <p className="sh-sub-desc">
+          unlimited messages{limits ? `, ${limits.pass} photos a day` : ", more photos a day"}, and you keep unused photos as rollover.
+          {active && profile?.subscription_expires ? ` your pass runs until ${fmtDay(profile.subscription_expires)}; a new one starts after that.` : ""}
+        </p>
+        <div className="sh-pass-cards">
+          <button className="sh-pass-card" onClick={() => buy("7day")} disabled={!!busy}>
+            <span className="sh-pass-days">7 days</span>
+            <span className="sh-pass-price">{busy === "7day" ? "..." : "$1.99"}</span>
+          </button>
+          <button className="sh-pass-card" onClick={() => buy("30day")} disabled={!!busy}>
+            <span className="sh-pass-days">30 days</span>
+            <span className="sh-pass-price">{busy === "30day" ? "..." : "$7"}</span>
+          </button>
         </div>
-      )}
-    </div></div>
+        <p className="sh-pass-note">one-time purchase, no auto-renew.</p>
+      </div>
+    </div>
+  );
+}
+
+// "this uses a rollover photo". Cancel, the X, tapping outside, and the
+// phone's back button all close it with nothing used.
+function RolloverCard({ ask, onClose }) {
+  const { saveSetting } = useApp();
+  useEffect(() => {
+    // A history entry while open, so the back button closes the card instead
+    // of leaving the app.
+    window.history.pushState({ shRollover: true }, "");
+    const onPop = () => onClose();
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (window.history.state && window.history.state.shRollover) window.history.back();
+    };
+  }, []);
+  function proceed(remember) {
+    if (remember === "thread") markRolloverOkForThread(ask.threadId);
+    if (remember === "always") saveSetting("warn_rollover", false);
+    const okay = ask.onOkay;
+    onClose();
+    okay(); // synchronous, still inside the tap: the photo picker needs that
+  }
+  const n = ask.remaining;
+  return (
+    <div className="sh-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sh-modal sh-rollover-card" role="dialog" aria-modal="true" aria-labelledby="sh-rollover-title">
+        <div className="sh-modal-close-row"><button className="sh-close-btn" onClick={onClose} aria-label="close">×</button></div>
+        <h2 id="sh-rollover-title">this uses a rollover photo</h2>
+        <p>you've got {n} left.</p>
+        <div className="sh-feedback-actions">
+          <button className="sh-btn-primary" onClick={() => proceed(null)}>okay</button>
+          {ask.threadId && <button className="sh-btn-secondary" onClick={() => proceed("thread")}>don't show again in this thread</button>}
+          <button className="sh-btn-secondary" onClick={() => proceed("always")}>don't show again</button>
+          <button className="sh-btn-secondary" onClick={onClose}>cancel</button>
+        </div>
+      </div>
+    </div>
   );
 }
 

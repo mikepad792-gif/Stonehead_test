@@ -6,8 +6,13 @@
 // which is where StoneHead actually replies. See lib/photoRead.js for why a
 // photo turn is two requests.
 //
-// Request:  { thread_id, image: "data:image/jpeg;base64,...", caption? }
-// Response: 200 { status: "ok"|"not_cannabis"|"unusable", photo_read_id, photos_remaining }
+// Request:  { thread_id, image: "data:image/jpeg;base64,...", caption?, allow_rollover? }
+// Response: 200 { status: "ok"|"not_cannabis"|"unusable", photo_read_id, photos_remaining, photos }
+//           409 { code: "rollover_confirm", photos }  today's photos are used
+//               up and the next one would come from rollover; resend with
+//               allow_rollover: true once the user says okay
+//           429 { code: "photo_limit", photos }  nothing left at all
+//           photos is the quota after this request (migration 019).
 //           200 { status: "skipped", reason: "safety"|"message_limit" }
 //               The client sends the turn to chat-send WITHOUT a photo, and
 //               chat-send answers it the way it answers any text turn.
@@ -32,8 +37,6 @@ import {
   AI_MODEL_VISION,
   AI_MODEL_VISION_FALLBACK,
   OPENROUTER_TIMEOUT_VISION_MS,
-  PHOTO_DAILY_LIMIT,
-  PHOTO_DAILY_LIMIT_UNLIMITED,
 } from "../lib/config.js";
 import {
   CAPTION_MAX,
@@ -45,6 +48,7 @@ import {
   normalizeRead,
 } from "../lib/photoRead.js";
 import { claimPhotoRead, finishPhotoRead, releasePhotoRead } from "../lib/photoStore.js";
+import { isUnlimited, photoLimits } from "../lib/passStatus.js";
 import { allIssues, knownIssueIds } from "../lib/cultivationSearch.js";
 
 // The read is short JSON. 500 is a ceiling with room, not a target: a
@@ -74,6 +78,7 @@ export async function handler(event) {
     return jsonResponse(400, { error: "thread_id is required", code: "bad_request" });
   }
   const caption = typeof body.caption === "string" ? body.caption.trim().slice(0, CAPTION_MAX) : "";
+  const allow_rollover = body.allow_rollover === true;
 
   // Validate the image before touching the database or anyone's quota.
   const image = parseImageDataUrl(body.image);
@@ -131,32 +136,36 @@ export async function handler(event) {
 
     // ── Out of messages: chat-send will say so, don't pay for a read ──
     const today = new Date().toISOString().split("T")[0];
-    const subscribed =
-      !!user.is_subscribed &&
-      !(user.subscription_expires && new Date(user.subscription_expires) < new Date());
-    const unlimited = !!user.is_founder || subscribed;
+    const unlimited = isUnlimited(user);
     const messagesToday = user.last_message_date === today ? user.daily_message_count || 0 : 0;
     if (!unlimited && messagesToday >= FREE_DAILY_LIMIT) {
       return jsonResponse(200, { status: "skipped", reason: "message_limit" });
     }
 
-    // ── Claim a photo slot (atomic, migration 015) ──────────────────
-    const limit = unlimited ? PHOTO_DAILY_LIMIT_UNLIMITED : PHOTO_DAILY_LIMIT;
+    // ── Claim a photo (atomic, migration 019) ───────────────────────
+    // Today's allowance first, then rollover, and rollover only once the
+    // user has said okay to it (allow_rollover).
+    const { daily_limit, paid_limit } = photoLimits(user);
     const claim = await claimPhotoRead(supabaseAdmin, {
       user_id,
       thread_id,
-      limit,
-      since: `${today}T00:00:00.000Z`,
+      daily_limit,
+      paid_limit,
+      allow_rollover,
     });
     if (claim.error) {
-      // Most likely cause: migration 015 hasn't been run.
+      // Most likely cause: migration 019 hasn't been run.
       console.error("photo read claim failed:", JSON.stringify({ thread_id, error: claim.error }));
       return jsonResponse(503, { error: "Photo reads are unavailable", code: "photo_unavailable" });
     }
-    if (!claim.id) {
-      return jsonResponse(429, { error: "Daily photo limit reached", code: "photo_limit", photos_remaining: 0 });
+    if (claim.needsConfirm) {
+      return jsonResponse(409, { error: "This uses a rollover photo", code: "rollover_confirm", photos: claim.photos });
     }
-    const photos_remaining = Math.max(0, limit - claim.used);
+    if (!claim.id) {
+      return jsonResponse(429, { error: "Daily photo limit reached", code: "photo_limit", photos_remaining: 0, photos: claim.photos });
+    }
+    const photos = claim.photos;
+    const photos_remaining = photos ? photos.remaining_today : null;
 
     // ── Strip metadata, then look ───────────────────────────────────
     // The client's canvas redraw already removed EXIF. This is the second
@@ -254,6 +263,7 @@ export async function handler(event) {
       status: read.status,
       photo_read_id: claim.id,
       photos_remaining,
+      photos,
     });
   } catch (err) {
     console.error("plant/photo-read error:", err);

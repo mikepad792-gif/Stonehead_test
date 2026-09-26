@@ -162,14 +162,21 @@
   to = "/.netlify/functions/strains-liked-update"
   status = 200
 
+# Passes on Stripe (2.1, migration 019). Replaced the payment-code system.
 [[redirects]]
-  from = "/api/subscription/generate-code"
-  to = "/.netlify/functions/subscription-generate-code"
+  from = "/api/checkout/create"
+  to = "/.netlify/functions/checkout-create"
   status = 200
 
 [[redirects]]
-  from = "/api/subscription/callback"
-  to = "/.netlify/functions/subscription-callback"
+  from = "/api/stripe/webhook"
+  to = "/.netlify/functions/stripe-webhook"
+  status = 200
+
+# Profile toggles (warn before rollover, ask before sharing for training).
+[[redirects]]
+  from = "/api/profile/settings"
+  to = "/.netlify/functions/profile-settings"
   status = 200
 
 # New (Phase 2 — session memory):

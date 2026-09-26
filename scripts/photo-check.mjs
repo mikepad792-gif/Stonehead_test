@@ -497,8 +497,8 @@ check("config: defaults", () => {
   const c = loadConfig({ AI_MODEL: "deepseek/deepseek-v4-flash" });
   assert.equal(c.f, "anthropic/claude-haiku-4.5");
   assert.equal(c.t, 9000);
-  assert.equal(c.a, 5);
-  assert.equal(c.b, 20);
+  assert.equal(c.a, 3);
+  assert.equal(c.b, 10);
 });
 check("config: Netlify env overrides, including the off switches", () => {
   const c = loadConfig({

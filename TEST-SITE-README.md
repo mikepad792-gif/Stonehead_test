@@ -21,6 +21,15 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
   an account and rating replies need it. Chat and profile still load without it.
 - `supabase/migrations/018_app_version.sql`: stamps the app version on
   messages, ratings and data-toggle consent. Run it before deploying that code.
+- `supabase/migrations/019_passes_and_rollover.sql`: passes, per-day photo
+  usage, rollover. Run it BEFORE deploying that code: photo reads call its
+  functions (claim_photo) and fail without it.
+
+## Passes (Stripe, test mode on this site)
+Netlify env: STRIPE_SECRET_KEY (sk_test_...), STRIPE_WEBHOOK_SECRET (whsec_...),
+STRIPE_PRICE_7DAY, STRIPE_PRICE_30DAY, and SITE_URL set to this site. Stripe
+webhook endpoint: https://<this site>/api/stripe/webhook, event
+checkout.session.completed. Test card: 4242 4242 4242 4242.
 
 ## Environment variables
 Required: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,

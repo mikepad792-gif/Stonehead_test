@@ -753,6 +753,29 @@ body {
 }
 .sh-profile-legal a { color: var(--text-muted); text-decoration: underline; }
 .sh-profile-legal a:hover { color: var(--green-primary); }
+/* Passes and photos (2.1) */
+.sh-pass-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sh-pass-card {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer;
+  background: var(--bg-surface-raised); border: 1px solid var(--border-default);
+  border-radius: var(--radius); padding: 18px 10px; color: var(--text-primary);
+  transition: border-color 0.2s, transform 0.1s;
+}
+.sh-pass-card:hover:not(:disabled) { border-color: var(--green-primary); }
+.sh-pass-card:active:not(:disabled) { transform: scale(0.98); }
+.sh-pass-card:disabled { opacity: 0.6; cursor: default; }
+.sh-pass-days { font-family: var(--font-mono); font-size: 15px; }
+.sh-pass-price { font-family: var(--font-mono); font-size: 20px; color: var(--green-glow); font-weight: 600; }
+.sh-pass-note { margin-top: 12px; text-align: center; font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); }
+.sh-profile-photos p { font-size: 14px; color: var(--text-secondary); margin: 0 0 4px; }
+.sh-profile-muted { color: var(--text-muted) !important; font-size: 13px !important; }
+.sh-profile-settings { display: flex; flex-direction: column; gap: 10px; }
+.sh-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--text-secondary); cursor: pointer; }
+.sh-setting input { accent-color: var(--green-primary); width: 18px; height: 18px; flex-shrink: 0; }
+.sh-photo-count-line { margin: -2px 0 0 36px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.sh-rollover-card { display: flex; flex-direction: column; gap: 10px; }
+.sh-rollover-card h2 { font-size: 18px; color: var(--text-primary); margin: 0; }
+.sh-rollover-card p { font-size: 14px; color: var(--text-secondary); margin: 0; }
 .sh-profile-version {
   text-align: center; font-size: 12px; color: var(--text-muted);
   margin: 6px 0 0; letter-spacing: 0.02em;

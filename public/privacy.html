@@ -32,7 +32,7 @@
     <main>
       <a class="back" href="/">&larr; back to Stone Head</a>
       <h1 id="stonehead-ai-privacy-policy">StoneHead AI — Privacy Policy</h1>
-      <p><strong>Last updated:</strong> September 24, 2026</p>
+      <p><strong>Last updated:</strong> September 26, 2026</p>
       <p>StoneHead AI is built and operated by one person. This policy is written plainly, because you deserve to actually understand what happens to what you type. If anything here is unclear, ask me.</p>
       <hr />
       <h2 id="the-short-version">The short version</h2>
@@ -55,7 +55,7 @@
       <li>Your username (shown in the app)</li>
       <li>Your password (stored as a secure hash — I cannot see your password)</li>
       <li>Whether you've confirmed you're 21+ (required for the Talk the Plant tab), and, if you've mentioned your age in conversation, which broad age band you said you were in — I store the band, never a birth date</li>
-      <li>Whether you have a subscription, and when it expires</li>
+      <li>Whether you have a pass, and when it ends</li>
       </ul>
       <p><strong>Your conversations</strong></p>
       <ul>
@@ -83,6 +83,8 @@
       <p>A thumbs-up you share may be used to train and improve StoneHead. Here, that means one specific thing: the exchange can become a test case or an example I use when I tune StoneHead's prompts and reference material. It does not mean training an AI model. See <a href="#about-training">About training</a>.</p>
       <p>Replies to messages that set off the <a href="#the-safety-layer">safety layer</a> can't be rated at all. Someone's worst night doesn't become test data.</p>
       <p>You can take a rating back at any time by tapping the same thumb again, which deletes it. Ratings are also deleted when you delete the thread or your account.</p>
+      <p><strong>Passes and payments</strong> If you buy a pass, you pay on Stripe's checkout page, and <strong>Stripe handles your card details</strong>. I never see or store your card number. Stripe tells me the purchase went through, and I keep a record of each pass: which pass, when it started and ends, and the amount and currency. Stripe emails you a receipt, so Stripe has your email for that. What Stripe does with payment information is covered by <a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer">Stripe's privacy policy</a>, not mine.</p>
+      <p><strong>Photo usage</strong> How many photo reads you used each day, and your rollover count. These are counts, not photos: photos are read once and never saved. They're kept per day so the daily limit works even if you delete a thread, and they're deleted with your account.</p>
       <p><strong>Technical data</strong></p>
       <ul>
       <li>Token counts per message (how much text was processed — used to understand costs)</li>
@@ -95,7 +97,7 @@
       <li>No advertising or tracking cookies</li>
       <li>No third-party analytics following you around the web</li>
       <li>No location data</li>
-      <li>No payment card details (there is currently no live payment system)</li>
+      <li>No payment card details. Card payments are handled by Stripe; I never see or store your card number</li>
       <li>No date of birth (age is self-attested — I ask, you confirm)</li>
       </ul>
       <hr />
@@ -143,6 +145,7 @@
       <p><strong>The AI providers.</strong> To generate a reply, your message is sent over the internet to third-party AI services. Right now that means requests are routed through <a href="https://openrouter.ai/privacy" target="_blank" rel="noopener noreferrer">OpenRouter</a>, which passes them to the model that generates the reply — currently DeepSeek, with <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener noreferrer">Anthropic</a>'s Claude as a backup when the primary is unavailable.</p>
       <p>Your message text is transmitted to them, along with recent context from the conversation and any memory StoneHead has of you. Their handling of that data is governed by their own privacy policies, not mine. I don't control it. If that doesn't sit right with you, this might not be the right app for you yet — and I'd rather tell you that plainly than bury it.</p>
       <p><strong>The database provider.</strong> Your data is stored in a Supabase database (Postgres) and the app is hosted on Netlify. They store the data; they don't use it.</p>
+      <p><strong>Stripe</strong>, only if you buy a pass. Stripe processes the payment and sends your receipt. It doesn't see your conversations.</p>
       <p><strong>Me.</strong> I can technically see the database. I don't read conversations for entertainment, and I don't go looking through people's threads. If you turn the data toggle <strong>on</strong>, you're giving me permission to read that thread to improve the app. If it's off, I leave it alone, with two exceptions: the safety logs named above, and any single exchange you rated with a thumbs up or down.</p>
       <p><strong>Nobody else.</strong> I don't sell your data. I don't share it with advertisers. I don't have a business model that depends on it.</p>
       <hr />
@@ -165,6 +168,7 @@
       <hr />
       <h2 id="how-long-i-keep-things">How long I keep things</h2>
       <p>As long as you have an account. If you delete your account, your data — conversations, memories, reply ratings, photo reads, everything linked to you — is deleted with it, including your login.</p>
+      <p>Your pass records and photo usage counts are deleted with the account too. Stripe keeps its own record of the payment (it's required to, for tax and fraud reasons), under Stripe's policy.</p>
       <p><strong>One exception:</strong> memory summaries from threads where you turned the data toggle on are copied out first and kept, with no account, email, username, or thread attached, and only the month they were written. Nothing in what's kept links back to you. See <a href="#the-data-toggle">The data toggle</a> for what a summary can still contain.</p>
       <hr />
       <h2 id="your-rights-over-your-data">Your rights over your data</h2>
@@ -186,6 +190,7 @@
       <hr />
       <h2 id="changes">Changes</h2>
       <p>If I change this policy in a way that matters, I'll say so in the app and in the Discord — not quietly. When a change means something I previously told you was wrong, I'll say that too, rather than editing it out.</p>
+      <p><strong>September 26, 2026.</strong> Passes. You can buy a 7-day or 30-day pass through Stripe. Stripe handles card details; StoneHead keeps a record of each pass and a per-day count of photo reads (see <a href="#what-i-collect">What I collect</a>). Both are new kinds of stored data, so you're being asked to accept the policy again.</p>
       <p><strong>September 24, 2026.</strong> Two changes, so you're being asked to accept the policy again.</p>
       <ul>
       <li><strong>Delete my account is now a real button</strong> in your profile. This policy already promised it; now it exists. It also changes one promise: memory summaries from threads where you turned the data toggle on now outlive your account, unlinked. Before this, the policy said everything was deleted with the account.</li>
