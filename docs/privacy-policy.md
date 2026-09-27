@@ -10,6 +10,7 @@ StoneHead AI is built and operated by one person. This policy is written plainly
 
 - I store your email, your username, and your conversations, because the app doesn't work otherwise.
 - Your messages are sent to third-party AI providers to generate replies. That's how the app works, and it's the part I control least.
+- Photos you send on Talk the Plant go to an AI to be looked at, and they're never saved. See [Photos](#photos-talk-the-plant-only).
 - Before your message goes anywhere, the app checks it against a list of phrases that suggest a crisis or a drug emergency. See [The safety layer](#the-safety-layer) — it's the one part of the app that reads your words before the AI does.
 - I don't train AI models on your conversations. I also can't speak for what the AI providers do — see [Training](#about-training) below, where I've been specific about that.
 - If you rate a reply with a thumbs up or down, I can read that one reply and your message before it, even if the thread's data toggle is off. A shared thumbs-up can become a test case for tuning StoneHead. See [Reply ratings](#reply-ratings).
@@ -59,6 +60,17 @@ A thumbs-up you share may be used to train and improve StoneHead. Here, that mea
 Replies to messages that set off the [safety layer](#the-safety-layer) can't be rated at all. Someone's worst night doesn't become test data.
 
 You can take a rating back at any time by tapping the same thumb again, which deletes it. Ratings are also deleted when you delete the thread or your account.
+
+### Photos (Talk the Plant only)
+
+On Talk the Plant you can send a photo of your plant. Here's everything that happens to it:
+- It goes through OpenRouter to **Anthropic's Claude**, which looks at it and writes a short text description of what's on the plant. StoneHead answers from that description. The model that writes StoneHead's replies can't see images, which is why a second AI is involved.
+- **The photo itself is never saved.** It's on my server for the few seconds it takes to send, and it's never written to the database, to storage, or to logs.
+- What I do save: that text description, which conversation it belongs to, and which AI wrote it. It's deleted when you delete the thread or your account.
+- Before a photo leaves your phone, the app redraws it, which strips the hidden data phones attach to pictures, including GPS location. The server strips it again in case anything slipped through.
+- The photo request is sent with OpenRouter's setting that only allows providers who don't keep or train on what they're sent.
+- StoneHead is told to ignore people in photos, but whatever is in the frame still gets sent. Keep faces, and anything with your address on it, out of the shot.
+- There's a daily limit on photos, because each one costs real money to read. See the Terms for how the limit and rollover work.
 
 **Passes and payments**
 If you buy a pass, you pay on Stripe's checkout page, and **Stripe handles your card details**. I never see or store your card number. Stripe tells me the purchase went through, and I keep a record of each pass: which pass, when it started and ends, and the amount and currency. Stripe emails you a receipt, so Stripe has your email for that. What Stripe does with payment information is covered by [Stripe's privacy policy](https://stripe.com/privacy), not mine.
@@ -134,6 +146,8 @@ I want to be precise about what this is, because a switch in an app can imply mo
 
 **What it is not:** encryption. I have administrative access to the database that stores your messages, and this toggle does not take that access away. It is a commitment about what I do, not a technical lock on what I'm able to do.
 
+**Photo descriptions follow the same rule.** I only look at the description of a photo in a thread where the toggle is on.
+
 **One exception, stated plainly:** the safety-layer records described above are operational logs, not thread content, and I look at them regardless of the toggle. That's how I find out the crisis check is failing. If that isn't acceptable to you, the honest answer is that this app isn't for you.
 
 **Two things reach past the toggle, and you choose both:**
@@ -149,6 +163,8 @@ I could have written this section to sound stronger. I'd rather you know exactly
 **The AI providers.** To generate a reply, your message is sent over the internet to third-party AI services. Right now that means requests are routed through [OpenRouter](https://openrouter.ai/privacy), which passes them to the model that generates the reply — currently DeepSeek, with [Anthropic](https://www.anthropic.com/legal/privacy)'s Claude as a backup when the primary is unavailable.
 
 Your message text is transmitted to them, along with recent context from the conversation and any memory StoneHead has of you. Their handling of that data is governed by their own privacy policies, not mine. I don't control it. If that doesn't sit right with you, this might not be the right app for you yet — and I'd rather tell you that plainly than bury it.
+
+**Photos are the one place a different AI is used.** The model that writes replies can't see images, so photos go to Anthropic's Claude, through OpenRouter, to be described. Claude doesn't write your replies; it only reports what's in the picture. See [Photos](#photos-talk-the-plant-only).
 
 **The database provider.** Your data is stored in a Supabase database (Postgres) and the app is hosted on Netlify. They store the data; they don't use it.
 
@@ -233,7 +249,7 @@ If you find a security problem, please tell me. I'll fix it and I'll credit you.
 
 If I change this policy in a way that matters, I'll say so in the app and in the Discord — not quietly. When a change means something I previously told you was wrong, I'll say that too, rather than editing it out.
 
-**September 26, 2026.** Passes. You can buy a 7-day or 30-day pass through Stripe. Stripe handles card details; StoneHead keeps a record of each pass and a per-day count of photo reads (see [What I collect](#what-i-collect)). Both are new kinds of stored data, so you're being asked to accept the policy again.
+**September 26, 2026.** Photos. On Talk the Plant you can send a photo of your plant; Anthropic's Claude reads it, the photo is never saved, and only a text description is kept (see [Photos](#photos-talk-the-plant-only)). Also on this date: passes. You can buy a 7-day or 30-day pass through Stripe. Stripe handles card details; StoneHead keeps a record of each pass and a per-day count of photo reads (see [What I collect](#what-i-collect)). Both are new kinds of stored data, so you're being asked to accept the policy again.
 
 **September 24, 2026.** Two changes, so you're being asked to accept the policy again.
 - **Delete my account is now a real button** in your profile. This policy already promised it; now it exists. It also changes one promise: memory summaries from threads where you turned the data toggle on now outlive your account, unlinked. Before this, the policy said everything was deleted with the account.

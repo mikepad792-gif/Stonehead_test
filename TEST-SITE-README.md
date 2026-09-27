@@ -16,6 +16,9 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 
 ## Database updates
 - `supabase/combined/002-015_all_remaining.sql`: everything after 001, one paste.
+- `supabase/combined/015-019_live_release.sql`: for the LIVE site (which has run
+  001-014). 015 through 019 in one paste, safe to re-run. Run it before the
+  live deploy.
 - `supabase/combined/016-019_all_2.0_and_2.1.sql`: 016 through 019 in one paste
   (safe to re-run, safe if some were already run). Easiest option.
 - `supabase/combined/016-017_deletion_and_feedback.sql`: delete-my-account
