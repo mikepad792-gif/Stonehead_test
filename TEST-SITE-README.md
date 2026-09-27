@@ -16,6 +16,8 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 
 ## Database updates
 - `supabase/combined/002-015_all_remaining.sql`: everything after 001, one paste.
+- `supabase/migrations/020_support_requests.sql`: the support form. Run it before
+  deploying that code (without it reports are emailed but not saved).
 - `supabase/combined/015-019_live_release.sql`: for the LIVE site (which has run
   001-014). 015 through 019 in one paste, safe to re-run. Run it before the
   live deploy.
