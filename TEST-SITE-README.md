@@ -16,7 +16,10 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 
 ## Database updates
 - `supabase/combined/002-015_all_remaining.sql`: everything after 001, one paste.
-- `supabase/migrations/021_avatars.sql`: profile avatars (users.avatar_id). Run it
+- `supabase/migrations/021_lock_client_writes.sql`: removes the unused "own row" write
+  policies and write privileges from the public roles. Safe any time; the app
+  only writes through the service key.
+- `supabase/migrations/022_avatars.sql`: profile avatars (users.avatar_id). Run it
   before deploying that code (without it the profile loads with the letter).
 - `supabase/migrations/020_support_requests.sql`: the support form. Run it before
   deploying that code (without it reports are emailed but not saved).
