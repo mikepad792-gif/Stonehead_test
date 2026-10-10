@@ -19,6 +19,9 @@ feature, the speed pass, and the UI polish. The Discord bot is not in here.
 - `supabase/migrations/021_lock_client_writes.sql`: removes the unused "own row" write
   policies and write privileges from the public roles. Safe any time; the app
   only writes through the service key.
+- `supabase/migrations/023_promo_codes.sql`: promo codes (promo_codes, promo_redemptions,
+  promo_attempts, redeem_promo) and the first code, STONEHEAD14. Run it before deploying
+  that code.
 - `supabase/migrations/022_avatars.sql`: profile avatars (users.avatar_id). Run it
   before deploying that code (without it the profile loads with the letter).
 - `supabase/migrations/020_support_requests.sql`: the support form. Run it before
