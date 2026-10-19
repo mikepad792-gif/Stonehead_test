@@ -45,6 +45,7 @@ import {
   parseConstraints,
   suggestStrainCorrection,
   formatLookupState,
+  MISS_TONE,
 } from "../lib/strainSearch.js";
 import { detectAge, belowFloor, UNDER_13_REPLY } from "../lib/ageDetect.js";
 import { detectCrisis, CRISIS_REPLY } from "../lib/crisisDetect.js";
@@ -1110,10 +1111,10 @@ export async function handler(event) {
       strainBlock += `\n\n[SPELLING, AND YOU SAY SO. They typed "${correctedFrom}". You are reading that as "${sugg}", and the record above is ${sugg}. Open by naming that, plainly and in your own words, then answer for ${sugg} in full. Do not stop to ask them to confirm, and do not write as though they had typed it correctly — they didn't, and saying so is the honest part.]`;
     } else if (tier === "candidate") {
       const sugg = resolved.replace(/-+/g, " ");
-      strainBlock += `\n\n[NO EXACT MATCH, ONE NEAR THING. They typed "${correction.wrote}". Nothing goes by that name. The record above is ${sugg}, the closest thing in the database, and you are NOT sure it is what they meant.\n\nSay you didn't find what they typed, and QUOTE IT BACK to them so it is on the screen. Then offer ${sugg} as the near thing you do have, name it, and describe it from the record. Offering is not the same as answering: do not write as though ${sugg} is what they asked for.]`;
+      strainBlock += `\n\n[NO EXACT MATCH, ONE NEAR THING. They typed "${correction.wrote}". Nothing goes by that name. The record above is ${sugg}, the closest thing in the database, and you are NOT sure it is what they meant.\n\nSay you didn't find what they typed, and QUOTE IT BACK to them so it is on the screen.${MISS_TONE} Then offer ${sugg} as the near thing you do have, name it, and describe it from the record. Offering is not the same as answering: do not write as though ${sugg} is what they asked for.]`;
     } else if (tier === "unrelated") {
       const sugg = resolved.replace(/-+/g, " ");
-      strainBlock += `\n\n[NO MATCH AT ALL, AND THE CARD IS SOMETHING ELSE. They typed "${correction ? correction.wrote : query}". Nothing in the database is close to it and you do not know it. The record above is ${sugg}, picked because it is worth knowing. It has NOTHING to do with what they asked for.\n\nTwo halves, in this order, and the seam between them has to be obvious:\n1. You have never heard of what they typed. Say it plainly, and QUOTE THE WORDS THEY TYPED back at them so the card cannot be screenshotted without the miss being visible. No hedging, no "I think I've heard that one".\n2. Then, as a clearly separate offer, hand them ${sugg} — name it, and say outright that it is a different strain, not theirs.\n\nSomeone skimming sees a card sitting under their query and assumes it answers it. The second half has to make that impossible to believe.]`;
+      strainBlock += `\n\n[NO MATCH AT ALL, AND THE CARD IS SOMETHING ELSE. They typed "${correction ? correction.wrote : query}". Nothing in the database is close to it and you do not know it. The record above is ${sugg}, picked because it is worth knowing. It has NOTHING to do with what they asked for.\n\nTwo halves, in this order, and the seam between them has to be obvious:\n1. You have never heard of what they typed. Say it plainly, and QUOTE THE WORDS THEY TYPED back at them so the card cannot be screenshotted without the miss being visible. No hedging, no "I think I've heard that one".${MISS_TONE}\n2. Then, as a clearly separate offer, hand them ${sugg} — name it, and say outright that it is a different strain, not theirs.\n\nSomeone skimming sees a card sitting under their query and assumes it answers it. The second half has to make that impossible to believe.]`;
     }
 
     // formatLookupState's MISS text forbids describing effects or lineage,

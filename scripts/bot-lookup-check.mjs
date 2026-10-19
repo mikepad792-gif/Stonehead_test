@@ -24,6 +24,7 @@ const { supabaseAdmin } = await import("../lib/supabase.js");
 const { UNDER_13_REPLY } = await import("../lib/ageDetect.js");
 const { CRISIS_REPLY } = await import("../lib/crisisDetect.js");
 const { handler } = await import("../api/strain-lookup.js");
+const { MISS_TONE, formatLookupState } = await import("../lib/strainSearch.js");
 
 // ── Stubs ───────────────────────────────────────────────────────────
 // ESM gives live bindings to the module's own object, and the endpoint holds
@@ -356,6 +357,25 @@ for (const fake of ["pink thunder", "blue smog", "gorilla glue"]) {
     ),
     `B04c: "${fake}" must carry a note saying the card is not their strain`
   );
+  // 2.2.1: a miss is a gap in the notes, never "that's not a real strain".
+  assert(
+    userPrompt().includes(MISS_TONE),
+    `B04d: "${fake}" must carry the miss tone (not every strain is in the notes; never call it made up)`
+  );
+}
+
+// Talk the Plant uses formatLookupState("miss"), the same tone.
+assert(formatLookupState("miss").includes(MISS_TONE), "B04f: the app's miss block carries the miss tone");
+assert(/never suggest the strain is fake, made up/i.test(MISS_TONE) && !/[—–]|\byo\b/i.test(MISS_TONE), "B04f: tone forbids 'made up', no em dashes, no 'yo'");
+
+// Spacing case: "long bottom leaf" is the spaced form of the real
+// Longbottom-Leaf. Matching is unchanged in 2.2.1, so it must land on the
+// honest miss path (quoted, with the tone), never a reported match.
+{
+  const spaced = ok(await call({ ...LOOKUP, query: "long bottom leaf" }));
+  assert.equal(spaced.matched, false, "B04e: spaced Longbottom must not report a match it didn't make");
+  assert(userPrompt().includes(MISS_TONE), "B04e: spaced Longbottom gets the honest miss tone");
+  assert(userPrompt().includes('"long bottom leaf"'), "B04e: the miss quotes what they typed");
 }
 
 // The actual Pink Thunder mechanism, closed: three Thunder cards sitting in
