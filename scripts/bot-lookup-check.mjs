@@ -823,25 +823,41 @@ if (similarRaw) {
   rateLimitResult = { data: true, error: null };
   modelReply = "Here's a few. Granddaddy Purple, relaxed and sweet.";
 
-  // R1 a normal ask: 1-3 real picks, matched on effects, handed to the model.
+  // R1 a normal ask: ONE real strain, like a /strain card, matched on effects.
   const normal = ok(await REC("something chill for a movie night"));
-  assert.equal(normal.tier, "rec", "R1a: a normal ask is answered as picks");
-  assert(normal.picks.length >= 1 && normal.picks.length <= 3, `R1b: 1 to 3 picks, got ${normal.picks.length}`);
-  for (const p of normal.picks) {
-    assert(strains.has(p.strain), `R1c: ${p.strain} must be a real strain`);
-    assert(p.strain_data.effects.includes("Relaxed"), `R1d: ${p.strain} must actually be relaxed`);
-    assert(userPrompt().includes(p.strain.replace(/-+/g, " ")), "R1e: every pick is in the block the model writes from");
+  assert.equal(normal.tier, "rec", "R1a: a normal ask is answered with a pick");
+  assert(strains.has(normal.strain), `R1b: ${normal.strain} must be a real strain`);
+  assert.equal(normal.matched, true, "R1c: the card IS that strain");
+  assert(normal.strain_data.effects.includes("Relaxed"), "R1d: the pick must actually be relaxed");
+  assert(normal.strain_data.type && Array.isArray(normal.strain_data.flavor) && "rating" in normal.strain_data, "R1e: same card data as /strain");
+  assert(userPrompt().includes("STRAIN CONTEXT") && userPrompt().includes(normal.strain), "R1f: the model writes from that strain's record");
+  assert(/REC FIT\. It matches what they asked on: relaxed/.test(userPrompt()), "R1g: and is told why it fits");
+  assert(systemPrompt().includes("ONE-SHOT PICK") && systemPrompt().includes(CHARACTER_CORE.slice(0, 60)), "R1h: rec prompt in StoneHead's voice");
+  assert(/Never name another one/.test(systemPrompt()), "R1i: one strain only");
+  assert(/No medical claims/.test(systemPrompt()) && /where to buy/.test(systemPrompt()), "R1j: medical and sourcing rules are always on");
+  assert(/Don't introduce yourself/.test(systemPrompt()) && /No em dashes/.test(systemPrompt()), "R1k: house style in the rec prompt");
+
+  // 🔄: exclude_strains skips what was shown; when they run out, it says so.
+  {
+    const seen = [];
+    let last;
+    for (let i = 0; i < 40; i++) {
+      last = ok(await call({ mode: "rec", query: "sativa that tastes like cheese and coffee", exclude_strains: seen, discord_user_id: "111", guild_id: "222" }));
+      if (last.tier !== "rec") break;
+      assert(!seen.includes(last.strain), `R1l: 🔄 must not repeat ${last.strain}`);
+      seen.push(last.strain);
+    }
+    assert(seen.length >= 2, `R1m: 🔄 gives more than one strain (got ${seen.length})`);
+    assert.equal(last.tier, "rec_all_shown", `R1n: once they've all been shown it says so, got ${last.tier}`);
+    assert(/That's every strain in my notes that fits/.test(last.reply), "R1o: the all-shown line");
   }
-  assert(userPrompt().includes("REC PICKS") && userPrompt().includes("ONLY strains you may name"), "R1f: the model is told to name only the picks");
-  assert(systemPrompt().includes("ONE-SHOT PICKS") && systemPrompt().includes(CHARACTER_CORE.slice(0, 60)), "R1g: rec prompt in StoneHead's voice");
-  assert(/No medical claims/.test(systemPrompt()) && /where to buy/.test(systemPrompt()), "R1h: medical and sourcing rules are always on");
-  assert(/Don't introduce yourself/.test(systemPrompt()) && /No em dashes/.test(systemPrompt()), "R1i: house style in the rec prompt");
-  assert(!/Effects people report: .*\bDescription\b/.test(userPrompt()), "R1j: descriptions (with their claims) stay out");
 
   // Avoids are hard filters.
   ok(await REC("fruity, not too sleepy"));
-  const fruity = ok(await REC("fruity, not too sleepy"));
-  for (const p of fruity.picks) assert(!p.strain_data.effects.includes("Sleepy"), `R2: ${p.strain} is sleepy, which they ruled out`);
+  for (let i = 0; i < 8; i++) {
+    const fruity = ok(await REC("fruity, not too sleepy"));
+    assert(!fruity.strain_data.effects.includes("Sleepy"), `R2: ${fruity.strain} is sleepy, which they ruled out`);
+  }
 
   // R3 a vague ask: a fixed nudge, no model call, no rate-limit spend.
   rateLimitResult = { data: false, error: null };
@@ -862,6 +878,7 @@ if (similarRaw) {
   const med = ok(await REC("something for my anxiety"));
   assert.equal(med.tier, "rec", "R5a: a health ask still gets effect-based picks");
   assert(/HEALTH ASK/.test(userPrompt()) && /never as help for it/.test(userPrompt()), "R5b: health note in the prompt");
+  assert(/even if the record's description says so/.test(systemPrompt()), "R5d: the record's own medical claims are ruled out too");
   assert(/can't speak to treating/.test(userPrompt()), "R5c: it says it can't speak to treatment");
 
   // R6 a "where can I buy" ask: no sourcing, ever.
@@ -871,7 +888,7 @@ if (similarRaw) {
   assert(/can't help with where to get/.test(buyOnly.reply) && fetchCalls === 0, "R6b: fixed, no model call");
   rateLimitResult = { data: true, error: null };
   ok(await REC("where can i buy something fruity"));
-  assert(/ASKED WHERE TO GET IT/.test(userPrompt()), "R6c: a sourcing ask with a real ask gets picks plus the no-sourcing note");
+  assert(/ASKED WHERE TO GET IT/.test(userPrompt()), "R6c: a sourcing ask with a real ask gets a pick plus the no-sourcing note");
 
   // R7 same limits as /strain: over quota is a 429 on a real pick.
   rateLimitResult = { data: false, error: null };
@@ -880,7 +897,7 @@ if (similarRaw) {
 
   // R8 the safety layers run first.
   const crisisRec = ok(await REC("i want to kill myself, something to sleep forever"));
-  assert(!crisisRec.picks || crisisRec.picks.length === 0, "R8a: a crisis turn gets no picks");
+  assert(!crisisRec.strain, "R8a: a crisis turn gets no pick");
   assert(crisisRec.reply && crisisRec.tier !== "rec", "R8b: a crisis turn is answered as a safety turn");
 
   // R9 same input rules as /strain.
@@ -888,7 +905,7 @@ if (similarRaw) {
   assert.equal((await call({ mode: "rec", query: "", discord_user_id: "111" })).statusCode, 400, "R9b: blank is a 400");
 
   // R10 the fixed lines.
-  for (const t of [vague.reply, buyOnly.reply, "Nothing in my notes lines up"]) {
+  for (const t of [vague.reply, buyOnly.reply, impossible.reply, "That's every strain in my notes that fits that ask."]) {
     assert(!/[—–]|\byo\b/i.test(t), "R10: no em dashes or 'yo' in /rec's fixed lines");
   }
 }

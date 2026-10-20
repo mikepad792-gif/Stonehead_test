@@ -7,7 +7,7 @@
 //
 // Request:  { query, discord_user_id, guild_id }                 mode "lookup"
 //           { mode: "similar", source_strain, discord_user_id, guild_id }
-//           { mode: "rec", query, discord_user_id, guild_id }        /rec
+//           { mode: "rec", query, exclude_strains?, discord_user_id, guild_id }  /rec
 //           Header: X-Bot-Secret: <BOT_SHARED_SECRET>
 // Response: { reply, matched, strain, tier, strain_data }
 //
@@ -60,7 +60,7 @@ import { appendCardFallback } from "../lib/safetyCard.js";
 import { CHARACTER_CORE } from "../prompts/character.js";
 import { buildPlantPrompt } from "../prompts/plant.js";
 import { buildSimilarPrompt } from "../prompts/similar.js";
-import { analyzeAsk, recommendStrains, formatRecBlock } from "../lib/strainRec.js";
+import { analyzeAsk, recommendStrains } from "../lib/strainRec.js";
 import { stripModelTags, stripLongDashes } from "../lib/sanitize.js";
 import { openrouterChat } from "../lib/openrouter.js";
 import { AI_MODEL_BOT, OPENROUTER_TIMEOUT_CHAT_MS } from "../lib/config.js";
@@ -111,24 +111,23 @@ and don't invite them to tell you more.`;
 // /rec. The picks are made in lib/strainRec.js; this tells him how to talk
 // about strains he was handed rather than ones he thought of.
 const DISCORD_REC_NOTE = `
-ONE-SHOT PICKS
+ONE-SHOT PICK
 You're answering a single /rec command in a Discord channel. Someone told you
-what they're in the mood for and the database already picked the strains in
-the [REC PICKS] block. Your whole job: name each pick and give one short line
-on why it fits what they asked, using only the effects and flavors listed for
-it. Then stop.
+what they're in the mood for, and the database already picked ONE strain for
+it: the record above. Talk about it the way you would for /strain, and say why
+it fits what they asked for. Then stop.
 
-- Name only the strains in [REC PICKS], in that order. Never add another.
-- Never state a lineage, THC number, terpene, grower, or anything else that
-  isn't in the block. If it isn't listed, you don't know it.
-- If a pick doesn't cover part of what they asked, say so in its line.
+- Talk about this strain only. Never name another one.
+- Only what's in the record. Never state a lineage, THC number, terpene,
+  grower, or anything else that isn't there. If it isn't there, you don't know it.
+- If the [REC FIT] note says it doesn't cover part of what they asked, say so.
 - No medical claims, ever. A strain never treats, helps with, relieves, or is
-  good for any condition. You can say what effects people commonly report.
+  good for any condition, even if the record's description says so. You can
+  say what effects people commonly report.
 - Never say where to buy or get anything: no stores, dispensaries, sites,
   prices, or delivery.
 - Don't introduce yourself. Don't ask a follow-up question. No em dashes, no
-  "yo". It's StoneHead, one word.
-- A short opener is fine, then the picks. Keep the whole thing tight.`;
+  "yo". It's StoneHead, one word. A couple of short paragraphs at most.`;
 
 /**
  * Timing-safe shared-secret check.
@@ -784,13 +783,16 @@ async function safetyTurn({ query, crisis, substanceHit, limit, guildId }) {
 const REC_VAGUE = "Give me a little more to go on. Tell me a mood (chill, creative, sleepy, energetic) or a flavor (fruity, earthy, gassy, citrus) and I'll pull a few from my notes.";
 const REC_SOURCING_ONLY = "I can't help with where to get anything. Tell me a mood or a flavor you're after and I'll pull a few picks from my notes.";
 const REC_NO_FIT = "Nothing in my notes lines up with all of that. Try loosening it up: drop one of the asks, or give me just a mood or just a flavor.";
+const REC_ALL_SHOWN = "That's every strain in my notes that fits that ask. Try loosening it up or asking for something different.";
+const MAX_EXCLUDED = 50;
 
 /**
  * mode: "rec" — /rec looking_for:<text>.
  *
- * The picks come from lib/strainRec.js, out of strains.json, by effects,
- * flavors and type. The model is handed those picks and writes one line on
- * each; it never chooses a strain. Too vague to pick from, only a sourcing
+ * One strain per card, like /strain. It comes from lib/strainRec.js, out of
+ * strains.json, by effects, flavors and type; the model is handed it and
+ * writes the description, never choosing a strain. exclude_strains (the 🔄
+ * reaction) skips the ones already shown. Too vague to pick from, only a sourcing
  * question, or nothing that fits: a fixed line, before the rate limiter,
  * since no model call means no balance to protect.
  *
@@ -798,19 +800,26 @@ const REC_NO_FIT = "Nothing in my notes lines up with all of that. Try loosening
  * floor and crisis tier 2, and safetyTurn here takes crisis tier 1 and any
  * substance turn before anything gets recommended.
  */
-async function handleRec(query, discordUserId, guildId, { crisis, substanceHit }) {
+async function handleRec(query, discordUserId, guildId, { crisis, substanceHit, excludeStrains = [] }) {
   const safetyFirst = crisis.tier >= 1 || substanceHit.tier >= 1;
   const ask = analyzeAsk(query);
+  // 🔄 on a /rec card asks again with the strains already shown, so the
+  // next card is a different one.
+  const shown = new Set(excludeStrains);
   let rec = null;
 
   if (!safetyFirst) {
     const fixed = (reply, tier) => {
       console.log("[strain-lookup]", JSON.stringify({ mode: "rec", tier, guild_id: guildId, query_len: query.length }));
-      return jsonResponse(200, { reply, matched: false, strain: null, tier, picks: [] });
+      return jsonResponse(200, { reply, matched: false, strain: null, tier, strain_data: null });
     };
     if (!ask.understood) return fixed(ask.sourcing ? REC_SOURCING_ONLY : REC_VAGUE, ask.sourcing ? "rec_sourcing" : "rec_vague");
-    rec = recommendStrains(ask, { exclude: (name) => !safeToVolunteer(name) });
-    if (rec.fit === "none") return fixed(REC_NO_FIT, "rec_none");
+    rec = recommendStrains(ask, { exclude: (name) => shown.has(name) || !safeToVolunteer(name) });
+    if (rec.fit === "none") {
+      // Fits existed but they've all been shown: say that, not "nothing fits".
+      const fitsBefore = shown.size > 0 && recommendStrains(ask, { exclude: (name) => !safeToVolunteer(name) }).fit !== "none";
+      return fitsBefore ? fixed(REC_ALL_SHOWN, "rec_all_shown") : fixed(REC_NO_FIT, "rec_none");
+    }
   }
 
   const limit = await checkRateLimits(discordUserId, guildId);
@@ -820,24 +829,37 @@ async function handleRec(query, discordUserId, guildId, { crisis, substanceHit }
     return errorResponse(429, limit.reason === "unavailable" ? "rate limit unavailable" : "rate limited");
   }
 
+  // One strain per card, like /strain. recommendStrains already shuffled the
+  // shortlist, so the first is a random pick among the best fits.
+  const pick = rec.picks[0];
+  const record = strainRecord(pick.strain);
+  if (!record) {
+    console.error("[strain-lookup] rec picked a strain with no record:", JSON.stringify({ rec: pick.strain }));
+    return errorResponse(500, "Strain lookup failed");
+  }
+
   const notes = [];
+  notes.push(pick.missing.length
+    ? `[REC FIT. It matches what they asked on: ${pick.matched.join(", ")}. It does NOT cover: ${pick.missing.join(", ")}. Nothing in the database covers all of it; say so plainly.]`
+    : `[REC FIT. It matches what they asked on: ${pick.matched.join(", ")}.]`);
   if (ask.medical.length) {
-    notes.push(`[HEALTH ASK. They mentioned: ${ask.medical.join(", ")}. Open by saying plainly that you can't speak to treating that, and that a doctor or pharmacist is the one to ask. Then give the picks only as the effects people commonly report, never as help for it.]`);
+    notes.push(`[HEALTH ASK. They mentioned: ${ask.medical.join(", ")}. Open by saying plainly that you can't speak to treating that, and that a doctor or pharmacist is the one to ask. Then talk about the strain only as the effects people commonly report, never as help for it.]`);
   }
   if (ask.sourcing) {
-    notes.push("[THEY ASKED WHERE TO GET IT. Say in one plain line that you don't help with where to get anything, then give the picks.]");
+    notes.push("[THEY ASKED WHERE TO GET IT. Say in one plain line that you don't help with where to get anything, then talk about the strain.]");
   }
-  if (rec.fit === "partial") {
-    notes.push('[PARTIAL FIT. Nothing in the database covers everything they asked for. Each pick\'s "Does NOT cover" says what it misses. Say so plainly.]');
-  }
-  const userContent = [`They asked for: "${query}"`, formatRecBlock(ask, rec.picks), ...notes].join("\n\n");
+  const userContent = [
+    `They asked for: "${query}"`,
+    formatStrainContext([cardFromRecord(record)], null),
+    ...notes,
+  ].join("\n\n");
 
   const [reply] = await Promise.all([
     callLookupModel([
       { role: "system", content: CHARACTER_CORE + "\n\n" + DISCORD_REC_NOTE },
       { role: "user", content: userContent },
     ]),
-    ...rec.picks.map((p) => noteStrainShown(discordUserId, p.strain)),
+    noteStrainShown(discordUserId, pick.strain),
   ]);
   if (!reply) {
     console.error("[strain-lookup] model returned nothing:", JSON.stringify({ mode: "rec", guild_id: guildId }));
@@ -845,18 +867,19 @@ async function handleRec(query, discordUserId, guildId, { crisis, substanceHit }
   }
 
   console.log("[strain-lookup]", JSON.stringify({
-    mode: "rec", tier: "rec", fit: rec.fit, picks: rec.picks.map((p) => p.strain),
+    mode: "rec", tier: "rec", fit: rec.fit, strain: pick.strain, already_shown: shown.size,
     medical: ask.medical.length > 0, sourcing: ask.sourcing, guild_id: guildId, query_len: query.length,
   }));
 
   return jsonResponse(200, {
     reply,
-    // Nobody named a strain, so nothing "matched"; `picks` carries the cards.
-    matched: false,
-    strain: null,
+    // The card IS this strain, the same meaning `matched` has on "similar".
+    // Nobody named it, so `tier` says where it came from.
+    matched: true,
+    strain: pick.strain,
     tier: "rec",
     fit: rec.fit,
-    picks: rec.picks.map((p) => ({ strain: p.strain, strain_data: buildStrainData(p.strain) })),
+    strain_data: buildStrainData(pick.strain),
   });
 }
 
@@ -981,7 +1004,12 @@ export async function handler(event) {
 
     // /rec branches here: past the two zero-cost intercepts, before the
     // name retrieval that only the lookup uses.
-    if (mode === "rec") return await handleRec(query, discordUserId, guildId, { crisis, substanceHit });
+    if (mode === "rec") {
+      const excludeStrains = Array.isArray(body.exclude_strains)
+        ? body.exclude_strains.filter((x) => typeof x === "string").slice(0, MAX_EXCLUDED)
+        : [];
+      return await handleRec(query, discordUserId, guildId, { crisis, substanceHit, excludeStrains });
+    }
 
     // ── Rate limits ───────────────────────────────────────────────────
     //
