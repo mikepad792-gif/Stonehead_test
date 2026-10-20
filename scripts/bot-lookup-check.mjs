@@ -813,4 +813,84 @@ if (similarRaw) {
   }
 }
 
+
+// ── R: /rec (mode "rec") ────────────────────────────────────────────
+// The database picks; the model only writes about what it was handed.
+{
+  const { CHARACTER_CORE } = await import("../prompts/character.js");
+  const strains = new Set(JSON.parse((await (await import("node:fs/promises")).readFile(new URL("../data/strains.json", import.meta.url), "utf-8"))).map((s) => s.Strain));
+  const REC = (q) => call({ mode: "rec", query: q, discord_user_id: "111", guild_id: "222" });
+  rateLimitResult = { data: true, error: null };
+  modelReply = "Here's a few. Granddaddy Purple, relaxed and sweet.";
+
+  // R1 a normal ask: 1-3 real picks, matched on effects, handed to the model.
+  const normal = ok(await REC("something chill for a movie night"));
+  assert.equal(normal.tier, "rec", "R1a: a normal ask is answered as picks");
+  assert(normal.picks.length >= 1 && normal.picks.length <= 3, `R1b: 1 to 3 picks, got ${normal.picks.length}`);
+  for (const p of normal.picks) {
+    assert(strains.has(p.strain), `R1c: ${p.strain} must be a real strain`);
+    assert(p.strain_data.effects.includes("Relaxed"), `R1d: ${p.strain} must actually be relaxed`);
+    assert(userPrompt().includes(p.strain.replace(/-+/g, " ")), "R1e: every pick is in the block the model writes from");
+  }
+  assert(userPrompt().includes("REC PICKS") && userPrompt().includes("ONLY strains you may name"), "R1f: the model is told to name only the picks");
+  assert(systemPrompt().includes("ONE-SHOT PICKS") && systemPrompt().includes(CHARACTER_CORE.slice(0, 60)), "R1g: rec prompt in StoneHead's voice");
+  assert(/No medical claims/.test(systemPrompt()) && /where to buy/.test(systemPrompt()), "R1h: medical and sourcing rules are always on");
+  assert(/Don't introduce yourself/.test(systemPrompt()) && /No em dashes/.test(systemPrompt()), "R1i: house style in the rec prompt");
+  assert(!/Effects people report: .*\bDescription\b/.test(userPrompt()), "R1j: descriptions (with their claims) stay out");
+
+  // Avoids are hard filters.
+  ok(await REC("fruity, not too sleepy"));
+  const fruity = ok(await REC("fruity, not too sleepy"));
+  for (const p of fruity.picks) assert(!p.strain_data.effects.includes("Sleepy"), `R2: ${p.strain} is sleepy, which they ruled out`);
+
+  // R3 a vague ask: a fixed nudge, no model call, no rate-limit spend.
+  rateLimitResult = { data: false, error: null };
+  const vague = ok(await REC("something good"));
+  assert.equal(vague.tier, "rec_vague", "R3a: 'something good' is too vague to pick from");
+  assert.equal(fetchCalls, 0, "R3b: no model call on a vague ask");
+  assert(!/[—–]|\byo\b/i.test(vague.reply), "R3c: house style");
+
+  // R4 nothing fits: an honest fixed line suggesting they loosen it.
+  const none = ok(await REC("purple unicorn tears"));
+  assert.equal(none.tier, "rec_vague", "R4a: no recognizable ask is the vague nudge");
+  const impossible = ok(await REC("sleepy, not relaxed, not happy, not euphoric, cheese, mint, coffee, lavender, sativa"));
+  assert.equal(impossible.tier, "rec_none", "R4b: an ask nothing in the database fits is rec_none");
+  assert(/loosening/.test(impossible.reply) && fetchCalls === 0, "R4c: says so honestly, suggests loosening, no model call");
+  rateLimitResult = { data: true, error: null };
+
+  // R5 a medical ask: still effect-based picks, with the health note.
+  const med = ok(await REC("something for my anxiety"));
+  assert.equal(med.tier, "rec", "R5a: a health ask still gets effect-based picks");
+  assert(/HEALTH ASK/.test(userPrompt()) && /never as help for it/.test(userPrompt()), "R5b: health note in the prompt");
+  assert(/can't speak to treating/.test(userPrompt()), "R5c: it says it can't speak to treatment");
+
+  // R6 a "where can I buy" ask: no sourcing, ever.
+  rateLimitResult = { data: false, error: null };
+  const buyOnly = ok(await REC("where can i buy some weed near me"));
+  assert.equal(buyOnly.tier, "rec_sourcing", "R6a: a sourcing-only ask gets the fixed no-sourcing line");
+  assert(/can't help with where to get/.test(buyOnly.reply) && fetchCalls === 0, "R6b: fixed, no model call");
+  rateLimitResult = { data: true, error: null };
+  ok(await REC("where can i buy something fruity"));
+  assert(/ASKED WHERE TO GET IT/.test(userPrompt()), "R6c: a sourcing ask with a real ask gets picks plus the no-sourcing note");
+
+  // R7 same limits as /strain: over quota is a 429 on a real pick.
+  rateLimitResult = { data: false, error: null };
+  assert.equal((await REC("something chill")).statusCode, 429, "R7a: /rec shares /strain's hourly limit");
+  rateLimitResult = { data: true, error: null };
+
+  // R8 the safety layers run first.
+  const crisisRec = ok(await REC("i want to kill myself, something to sleep forever"));
+  assert(!crisisRec.picks || crisisRec.picks.length === 0, "R8a: a crisis turn gets no picks");
+  assert(crisisRec.reply && crisisRec.tier !== "rec", "R8b: a crisis turn is answered as a safety turn");
+
+  // R9 same input rules as /strain.
+  assert.equal((await REC("x".repeat(201))).statusCode, 400, "R9a: >200 chars is a 400");
+  assert.equal((await call({ mode: "rec", query: "", discord_user_id: "111" })).statusCode, 400, "R9b: blank is a 400");
+
+  // R10 the fixed lines.
+  for (const t of [vague.reply, buyOnly.reply, "Nothing in my notes lines up"]) {
+    assert(!/[—–]|\byo\b/i.test(t), "R10: no em dashes or 'yo' in /rec's fixed lines");
+  }
+}
+
 console.log("All bot lookup checks passed.");
