@@ -679,7 +679,8 @@
         "leaves curling down and looking sad"
       ],
       "symptoms": [
-        "drooping leaves that feel FIRM/swollen and curl down from the stem",
+        "leaves look full and rounded and curl down along their whole length, from the stem out, like they're too heavy to hold straight; they feel FIRM",
+        "droop is often worst the day after watering",
         "medium stays wet; pot feels heavy long after watering",
         "can yellow and stunt growth as roots suffocate"
       ],
@@ -2611,12 +2612,16 @@
         "warm conditions accelerating reproduction"
       ],
       "confused_with": [
+        "overwatering",
         "spider-mites",
         "boron-deficiency",
-        "heat-stress",
-        "overwatering"
+        "heat-stress"
       ],
       "differentiators": [
+        {
+          "vs": "overwatering",
+          "tell": "Overwatering droops the whole plant, with firm leaves curling down from the stem and a pot that stays heavy for days. Broad/russet mite damage starts at the newest top growth, which twists and turns glossy or bronzed while the pot dries on its normal schedule."
+        },
         {
           "vs": "spider-mites",
           "tell": "Spider mites give visible stippling plus fine WEBBING and dots you can see at 10x; broad/russet mites leave NO webbing, are invisible without 60x+, and show up as distorted, glossy, or bronzed new growth."
@@ -2628,15 +2633,11 @@
         {
           "vs": "heat-stress",
           "tell": "Heat curls leaf edges up broadly and eases when cooled; broad/russet damage is twisted, shiny, or bronzed and keeps worsening regardless of temperature."
-        },
-        {
-          "vs": "overwatering",
-          "tell": "Overwatering droops the whole plant, with firm leaves curling down from the stem and a pot that stays heavy for days. Broad/russet mite damage starts at the newest top growth, which twists and turns glossy or bronzed while the pot dries on its normal schedule."
         }
       ],
       "clarifying_questions": [
         "Is the damage on the NEW top growth (twisted/glossy or bronzed), with no webbing?",
-        "Can you inspect the growing tips at 60x or higher, and did you recently bring in clones?"
+        "Did you bring in clones recently, and does it keep spreading at the tips no matter how you water? (A 60x loupe on the growing tips confirms it, if you have one.)"
       ],
       "fix": "Treat as serious — these spread fast and hide. Isolate affected plants immediately, sanitize hands/tools between plants, and run an aggressive REPEAT treatment schedule targeting new growth; predatory mites and appropriate miticides are common options. Confirmation often needs high magnification or a lab.",
       "escalate": true,

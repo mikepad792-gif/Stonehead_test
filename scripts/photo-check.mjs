@@ -381,6 +381,20 @@ check("prompts: the reader is told the rules that keep it honest", () => {
   assert.match(p, /lighting_distorted/);
   assert.match(p, /not_cannabis/);
 });
+check("prompts: the reader puts common causes before pests on damage alone", () => {
+  // An overwatered plant read as broad mites at medium (Nov 27, 2026), with a
+  // 60x loupe as the only check offered. Both models did it.
+  const p = photoPrompts.PHOTO_READER_PROMPT;
+  assert.match(p, /Common before rare/);
+  assert.match(p, /Damage alone never gets a pest or disease above medium/);
+  assert.match(p, /Never make a tool they may not own/);
+});
+check("prompts: a medium or low read is voiced as could-be, without urgency", () => {
+  const p = photoPrompts.PHOTO_TURN_PROMPT;
+  assert.match(p, /Only commit to a single hunch when the read's confidence is high/);
+  assert.match(p, /never as a verdict/);
+  assert.match(p, /never as the only way to tell/);
+});
 check("prompts: the chat model is told it cannot see the photo", () => {
   assert.match(photoPrompts.PHOTO_TURN_PROMPT, /You can't see the photo/);
   assert.match(photoPrompts.PHOTO_MEMORY_NOTE, /can't see any of those photos/);
