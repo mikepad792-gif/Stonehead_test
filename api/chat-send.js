@@ -97,6 +97,7 @@ import {
 import { loadPhotoContext, linkPhotoRead } from "../lib/photoStore.js";
 import { PHOTO_TURN_PROMPT, PHOTO_MEMORY_NOTE, PHOTO_CARRY_NOTE } from "../prompts/photo.js";
 import { openrouterChat } from "../lib/openrouter.js";
+import { readTestModel, testModelError } from "../lib/testModels.js";
 import { AI_MODEL_CHAT, OPENROUTER_TIMEOUT_CHAT_MS, SAFETY_REPLY_DEADLINE_MS } from "../lib/config.js";
 
 // ─── AI Configuration ───────────────────────────────────────────────
@@ -199,6 +200,19 @@ export async function handler(event) {
   if (photo_read_id && tab !== "plant") {
     return errorResponse(400, "photos are only read on Talk the Plant");
   }
+
+  // The test site's model box (lib/testModels.js). Ignored unless signups
+  // are closed. A typed model answers alone, with no fallback model behind
+  // it, and when it fails the 502 says why instead of the generic line.
+  const testModel = readTestModel(body.model);
+  if (testModel.error) {
+    return errorResponse(400, testModel.error);
+  }
+  const chatModel = testModel.model
+    ? { model: testModel.model, test: true }
+    : { model: AI_MODEL_CHAT, test: false };
+  let chatFailure = null;
+  const callOpts = { chatModel, onFailure: (f) => { chatFailure = f; } };
 
   try {
     // ── Load everything the turn needs, in ONE round of parallel reads ─
@@ -859,12 +873,12 @@ export async function handler(event) {
     // Nothing here is model-specific: detection already ran, in code, before
     // any model call.
     const safetyDeadline = safetyMode ? startedAt + SAFETY_REPLY_DEADLINE_MS : null;
-    let attempt = await callChatModel(aiMessages, { deadline: safetyDeadline });
+    let attempt = await callChatModel(aiMessages, { deadline: safetyDeadline, ...callOpts });
     let requestFailed = false;
     if (!attempt.ok) {
       console.error("AI API error:", attempt.status, attempt.errBody);
       if (!safetyMode) {
-        return errorResponse(502, "AI service unavailable");
+        return errorResponse(502, chatModel.test ? testModelError(chatModel.model, chatFailure) : "AI service unavailable");
       }
       // No blank-retry after a failed request: the retry is for a model that
       // answered with nothing, and on an outage it only burns the time left.
@@ -884,7 +898,7 @@ export async function handler(event) {
           raw_preview: rawContent.slice(0, 300),
         })
       );
-      const retry = await callChatModel(aiMessages, { deadline: safetyDeadline });
+      const retry = await callChatModel(aiMessages, { deadline: safetyDeadline, ...callOpts });
       if (retry.ok && retry.reply) {
         ({ reply, rawContent, finishReason, aiData } = retry);
       } else if (retry.ok) {
@@ -949,7 +963,7 @@ export async function handler(event) {
       const suppressed = await callChatModel([
         ...aiMessages,
         { role: "system", content: ANNOUNCE_SUPPRESSION_NOTE },
-      ], { deadline: safetyDeadline });
+      ], { deadline: safetyDeadline, ...callOpts });
       if (suppressed.ok && suppressed.reply) {
         const stillTrips = ANNOUNCE_RE.test(suppressed.reply);
         console.warn("minor announce check retry:", JSON.stringify({
@@ -1184,13 +1198,13 @@ export async function handler(event) {
 //
 // `deadline` (epoch ms, safety turns only) caps the wait. Past it the call
 // counts as failed; the request left running is abandoned, not awaited.
-async function callChatModel(aiMessages, { deadline = null } = {}) {
+async function callChatModel(aiMessages, { deadline = null, chatModel = null, onFailure } = {}) {
   if (deadline !== null && deadline - Date.now() <= 0) {
     return { ok: false, status: 0, errBody: "safety reply deadline passed" };
   }
   let aiData;
   try {
-    const request = requestChatCompletion(aiMessages);
+    const request = requestChatCompletion(aiMessages, chatModel, onFailure);
     aiData = deadline === null ? await request : await raceDeadline(request, deadline);
   } catch (err) {
     return { ok: false, status: 0, errBody: `openrouter call threw: ${err?.message || err}` };
@@ -1214,8 +1228,10 @@ function raceDeadline(promise, deadline) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function requestChatCompletion(aiMessages) {
-  return openrouterChat(AI_MODEL_CHAT, aiMessages, {
+// chatModel: { model, test } from the handler; null means AI_MODEL_CHAT.
+function requestChatCompletion(aiMessages, chatModel = null, onFailure) {
+  const model = chatModel ? chatModel.model : AI_MODEL_CHAT;
+  return openrouterChat(model, aiMessages, {
     temperature: AI_TEMPERATURE,
     max_tokens: MAX_TOKENS,
     // Kill reasoning at the source: the hidden <think>/<ds_safety>
@@ -1234,6 +1250,10 @@ function requestChatCompletion(aiMessages) {
     // per-attempt timeout has to leave room for the cross-model retry
     // inside that budget. Background callers keep the longer default.
     timeoutMs: OPENROUTER_TIMEOUT_CHAT_MS,
+    // A test-site model answers alone (lib/testModels.js). undefined keeps
+    // the shared AI_MODEL_FALLBACK for everything else.
+    fallbackModel: chatModel && chatModel.test ? null : undefined,
+    onFailure,
   });
 }
 

@@ -102,6 +102,22 @@ const isPhone = () => window.matchMedia("(pointer: coarse)").matches;
 const INSTALL_BANNER_KEY = "sh_install_banner_done";
 function installBannerDone() { try { return localStorage.getItem(INSTALL_BANNER_KEY) === "1"; } catch { return false; } }
 function markInstallBannerDone() { try { localStorage.setItem(INSTALL_BANNER_KEY, "1"); } catch {} }
+
+// ── Test site model boxes (lib/testModels.js) ─────────────────────────
+// Two boxes in the profile menu, chat and photo reads, shown only when
+// profile-get sends test_models (it does that only when signups are closed).
+// Saved on this device and sent with each request; the server ignores them
+// anywhere else. Blank means the Netlify setting.
+const TEST_MODEL_KEYS = { chat: "sh_test_model_chat", vision: "sh_test_model_vision" };
+const TEST_MODEL_SUGGESTIONS = ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "openai/gpt-6-sol", "anthropic/claude-sonnet-5"];
+function readTestModels() {
+  const read = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+  return { chat: read(TEST_MODEL_KEYS.chat), vision: read(TEST_MODEL_KEYS.vision) };
+}
+const looksLikeModelId = (v) => /^[^\s/]+\/[^\s/]+$/.test(v);
+// The server's failure text for a typed model starts with this. It gets shown
+// as is, so a typo or a model that can't run here says so plainly.
+const isTestModelFailure = (e) => !!e && typeof e.message === "string" && e.message.startsWith("test model");
 function useApp() { return useContext(AppContext); }
 
 // Single-flight session refresh: N parallel 401s trigger ONE refresh
@@ -390,6 +406,16 @@ export default function App() {
   const [showInstallSheet, setShowInstallSheet] = useState(false);
   const [installBanner, setInstallBanner] = useState(() => (installBannerDone() ? "done" : "unseen"));
   const [gotReply, setGotReply] = useState(false); // a live reply arrived this session
+  // Test site model boxes (see TEST_MODEL_KEYS). Raw text while typing,
+  // trimmed when saved and sent.
+  const [testModels, setTestModels] = useState(() => readTestModels());
+  function setTestModel(kind, value) {
+    setTestModels((p) => ({ ...p, [kind]: value }));
+    try {
+      const v = value.trim();
+      if (v) localStorage.setItem(TEST_MODEL_KEYS[kind], v); else localStorage.removeItem(TEST_MODEL_KEYS[kind]);
+    } catch {}
+  }
 
   function addToast(msg) {
     const id = Date.now();
@@ -646,7 +672,7 @@ export default function App() {
     try {
       if (photo && !photoReadId) {
         setLoadingNote("looking at the photo...");
-        const read = await apiPost("/api/plant/photo-read", { thread_id: threadId, image: photo.dataUrl, caption: text, ...(photo.allowRollover ? { allow_rollover: true } : {}) });
+        const read = await apiPost("/api/plant/photo-read", { thread_id: threadId, image: photo.dataUrl, caption: text, ...(photo.allowRollover ? { allow_rollover: true } : {}), ...(testModels.vision.trim() ? { model: testModels.vision.trim() } : {}) });
         if (read.photos) setPhotoQuota(read.photos);
         // "skipped" (a safety intercept on the words, or out of messages) has
         // no read id. The turn still goes to chat-send, as plain text, and
@@ -664,6 +690,7 @@ export default function App() {
         tab,
         supports_safety_card: true,
         ...(photoReadId ? { photo_read_id: photoReadId } : {}),
+        ...(testModels.chat.trim() ? { model: testModels.chat.trim() } : {}),
       });
       // A blank/whitespace reply must never render as an empty bubble — treat
       // it as a failed send so the user gets the error bubble + retry button.
@@ -691,11 +718,13 @@ export default function App() {
         return;
       }
       const photoError = photo ? photoErrorReply(e) : null;
+      // Test site: a typed model that failed says why, instead of the usual line.
+      const testFailure = isTestModelFailure(e) ? e.message : null;
       // A photo turn that failed AFTER its read keeps the read id, so the
       // retry button goes straight to the send instead of paying again.
       const retryPhoto = photo && !(photoError && photoError.final) ? { ...photo, photoReadId } : null;
-      setMessages((p) => [...p, { id: `err-${Date.now()}`, role: "assistant", content: photoError ? photoError.text : "man, something went sideways... try again in a sec", created_at: new Date().toISOString(), isError: true, noRetry: !!(photoError && photoError.final), retryPhoto }]);
-      addToast(photoError ? "photo didn't go through" : "message failed to send");
+      setMessages((p) => [...p, { id: `err-${Date.now()}`, role: "assistant", content: testFailure || (photoError ? photoError.text : "man, something went sideways... try again in a sec"), created_at: new Date().toISOString(), isError: true, noRetry: !!(photoError && photoError.final), retryPhoto }]);
+      addToast(testFailure ? "test model failed" : photoError ? "photo didn't go through" : "message failed to send");
     } finally { setLoading(false); setLoadingNote(null); }
   }
   // The click-over button: switch to plant, new thread, carry the question so
@@ -752,7 +781,7 @@ export default function App() {
   }, [user, discordSheet]);
   function openPromo() { setPromoSheet({ prefill: "" }); }
 
-  const ctx = { openPromo, photoQuota, askRollover, saveSetting, setProfile, canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, openAvatarAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
+  const ctx = { testModels, setTestModel, openPromo, photoQuota, askRollover, saveSetting, setProfile, canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, openAvatarAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
 
   // A recovery link can arrive while a session is still in localStorage, so the
   // reset view wins over the logged-in app until the password is set.
@@ -942,7 +971,7 @@ function TabSwitcher() {
 }
 
 function ChatWindow() {
-  const { messages, activeTab, activeThreadId, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, photoQuota, askRollover, addToast, showInstallBanner, handleInstall, dismissInstallBanner } = useApp();
+  const { messages, activeTab, activeThreadId, handleSendMessage, loading, loadingNote, usageRemaining, user, photosRemaining, photoQuota, askRollover, addToast, showInstallBanner, handleInstall, dismissInstallBanner, profile, testModels } = useApp();
   const [input, setInput] = useState(""); const scrollRef = useRef(null); const textareaRef = useRef(null);
   // Photos are a Talk the Plant feature. The button only exists on that tab,
   // and the server refuses a photo anywhere else.
@@ -1027,6 +1056,10 @@ function ChatWindow() {
     return -1;
   }, [messages, activeTab]);
   const showUsage = usageRemaining !== null && usageRemaining !== undefined;
+  // Test site: a reminder that a typed model is answering, not the Netlify one.
+  const testBadge = profile?.test_models
+    ? [testModels.chat.trim() && `chat ${testModels.chat.trim()}`, photosOn && testModels.vision.trim() && `photos ${testModels.vision.trim()}`].filter(Boolean).join(" · ")
+    : "";
   return (
     <div className="sh-chat-window">
       <div className="sh-messages" ref={scrollRef}>
@@ -1066,6 +1099,7 @@ function ChatWindow() {
             <button className="sh-install-banner-close" onClick={dismissInstallBanner} aria-label="close">✕</button>
           </div>
         )}
+        {testBadge && <div className="sh-test-model-badge">test models: {testBadge}</div>}
         {showUsage && <div className="sh-usage-badge">{usageRemaining > 0 ? `${usageRemaining} left today` : "tapped out for today"}</div>}
         {photosOn && (photo || preparing) && (
           <div className="sh-photo-draft">
@@ -1560,6 +1594,7 @@ function ProfilePage() {
             onChange={(e) => saveSetting("skip_training_prompt", !e.target.checked)} />
         </label>
       </div>
+      {profile?.test_models && <TestModelsSection defaults={profile.test_models} />}
       <div className="sh-profile-actions">
         <button className="sh-btn-primary" onClick={() => { setShowProfile(false); setShowSubscription(true); }}>{passActive ? "get more time" : "get a pass"}</button>
         <button className="sh-btn-secondary" onClick={openPromo}>promo code</button>
@@ -1579,6 +1614,42 @@ function ProfilePage() {
       </p>
       <p className="sh-profile-version">StoneHead v{APP_VERSION}</p>
     </div></div>
+  );
+}
+
+// Test site only: shown when profile-get sends test_models. The placeholder
+// is the Netlify setting a blank box falls back to.
+function TestModelsSection({ defaults }) {
+  const { testModels, setTestModel } = useApp();
+  const rows = [
+    { kind: "chat", label: "chat model" },
+    { kind: "vision", label: "photo read model" },
+  ];
+  return (
+    <div className="sh-profile-section sh-test-models">
+      <h3>TEST MODELS</h3>
+      {rows.map(({ kind, label }) => {
+        const value = testModels[kind];
+        const typed = value.trim();
+        return (
+          <div className="sh-test-model" key={kind}>
+            <label htmlFor={`sh-test-model-${kind}`}>{label}</label>
+            <div className="sh-test-model-row">
+              <input id={`sh-test-model-${kind}`} className="sh-input" type="text" inputMode="url"
+                list="sh-test-model-list" value={value} placeholder={defaults[kind] || "netlify setting"}
+                onChange={(e) => setTestModel(kind, e.target.value)}
+                autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} />
+              {value && <button type="button" className="sh-test-model-clear" onClick={() => setTestModel(kind, "")}>clear</button>}
+            </div>
+            {typed && !looksLikeModelId(typed) && <span className="sh-test-model-hint">should look like vendor/model</span>}
+          </div>
+        );
+      })}
+      <datalist id="sh-test-model-list">
+        {TEST_MODEL_SUGGESTIONS.map((m) => <option key={m} value={m} />)}
+      </datalist>
+      <p className="sh-profile-muted">blank uses the netlify setting shown in the box. saved on this device, used from your next message.</p>
+    </div>
   );
 }
 

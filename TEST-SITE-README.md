@@ -55,6 +55,22 @@ login in Supabase → Authentication → Users instead.
 Everything else has a default. Netlify sets URL on its own, so the
 background memory/title job calls the test site, not the main one.
 
+## Test models (v2.2.4)
+The profile menu has a TEST MODELS section with two boxes: the chat model and
+the photo read model. Type an OpenRouter id (like openai/gpt-6-luna) and your
+next message uses it. No env change, no redeploy. A blank box uses the Netlify
+setting, which shows as the box's placeholder (AI_MODEL_CHAT, AI_MODEL_VISION).
+- Saved on the device you typed it on, not on your account.
+- A typed model answers alone, with no fallback model behind it, so the reply
+  you read is that model's. If it fails, the error bubble says why (a typo in
+  the id, a model that needs reasoning turned on, a text-only model asked to
+  read a photo).
+- A green line above the chat box shows which typed models are on.
+- Titles and memory summaries still use their Netlify models.
+- Only works while DISABLE_SIGNUP=true. With signups open (the live site), the
+  section doesn't show and the server ignores the field, so this code is safe
+  to carry over.
+
 ## Heads up
 - Same Supabase keys = same database as the live site. Real accounts, real
   messages. Test with your own account.

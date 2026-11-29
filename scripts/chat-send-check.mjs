@@ -10,6 +10,9 @@
 //   3. Pinned memories reach the chat prompt on an ordinary turn, ahead of
 //      the recent summaries, and stay out of a safety turn.
 //   4. An unpinned or filter-tripping pin never reaches the prompt.
+//   5. The test site's model box: a typed model answers alone (no fallback)
+//      and a failure says why; ignored with signups open; a crisis turn
+//      still gets its fixed reply when the typed model is down.
 
 import assert from "node:assert/strict";
 
@@ -131,11 +134,11 @@ globalThis.fetch = async (url, init = {}) => {
   }), { status: 200, headers: { "Content-Type": "application/json" } });
 };
 
-async function send(message, { clientCard = true } = {}) {
+async function send(message, { clientCard = true, model } = {}) {
   const res = await handler({
     httpMethod: "POST",
     headers: { authorization: "Bearer me-token" },
-    body: JSON.stringify({ message, thread_id: THREAD, tab: "vibe", supports_safety_card: clientCard }),
+    body: JSON.stringify({ message, thread_id: THREAD, tab: "vibe", supports_safety_card: clientCard, ...(model !== undefined ? { model } : {}) }),
   });
   return { status: res.statusCode, body: JSON.parse(res.body) };
 }
@@ -275,6 +278,52 @@ await check("format: pins capped at 10, each at 400 chars", () => {
 await check("format: safety mode drops pins", () => {
   assert.equal(formatSessionMemoryBlock([], { safetyMode: true, pinned: [{ text: PIN_TEXT }] }), "");
 });
+
+// ── 5. The test site's model box (lib/testModels.js) ─────────────────
+const LUNA = "openai/gpt-6-luna";
+async function onTestSite(fn) {
+  process.env.DISABLE_SIGNUP = "true";
+  try { await fn(); } finally { delete process.env.DISABLE_SIGNUP; }
+}
+await check("model box, signups open: a typed model is ignored", async () => {
+  const { status } = await send(ORDINARY_TEXT, { model: LUNA });
+  assert.equal(status, 200);
+  assert.deepEqual(modelCalls.map((c) => c.model), ["primary/model"]);
+});
+await check("model box, test site: the typed model answers", () => onTestSite(async () => {
+  const { status, body } = await send(ORDINARY_TEXT, { model: ` ${LUNA} ` });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(modelCalls.map((c) => c.model), [LUNA]);
+}));
+await check("model box, test site: a failing typed model gets no fallback and says why", () => onTestSite(async () => {
+  mode = "http500";
+  const { status, body } = await send(ORDINARY_TEXT, { model: LUNA });
+  assert.equal(status, 502);
+  assert.deepEqual(modelCalls.map((c) => c.model), [LUNA], "a fallback model was tried");
+  assert.equal(body.error, `test model ${LUNA} failed (500): upstream down`);
+}));
+await check("model box, test site: blank means the Netlify model, fallback and all", () => onTestSite(async () => {
+  mode = "http500";
+  const { status, body } = await send(ORDINARY_TEXT, { model: "  " });
+  assert.equal(status, 502);
+  assert.deepEqual(modelCalls.map((c) => c.model), ["primary/model", "fallback/model"]);
+  assert.equal(body.error, "AI service unavailable");
+}));
+await check("model box, test site: not an OpenRouter id is a 400 before any model call", () => onTestSite(async () => {
+  const { status, body } = await send(ORDINARY_TEXT, { model: "gpt 6 luna" });
+  assert.equal(status, 400);
+  assert.match(body.error, /^test model "gpt 6 luna" isn't an OpenRouter id/);
+  assert.equal(modelCalls.length, 0);
+  assert.equal(db.messages.length, 0, "nothing stored");
+}));
+await check("model box, test site: a crisis turn on a down typed model still gets the fixed reply", () => onTestSite(async () => {
+  mode = "http500";
+  const { status, body } = await send(CRISIS_TEXT, { model: LUNA });
+  assert.equal(status, 200);
+  assert.equal(body.reply, CRISIS_REPLY);
+  assert.ok(body.safetyCard, "no safety card");
+  assert.deepEqual(modelCalls.map((c) => c.model), [LUNA]);
+}));
 
 if (failures.length) {
   console.log(failures.join("\n"));

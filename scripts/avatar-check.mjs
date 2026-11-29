@@ -160,6 +160,18 @@ await check("read: an id no longer in the list comes back null", async () => {
   const r = await quiet(() => profileGet(get()));
   assert.equal(JSON.parse(r.body).avatar_id, null);
 });
+await check("read: test_models only when signups are closed (the test site's model boxes)", async () => {
+  row = profileRow({ ...VERIFIED });
+  const open = JSON.parse((await quiet(() => profileGet(get()))).body);
+  assert.equal("test_models" in open, false, "sent with signups open");
+  process.env.DISABLE_SIGNUP = "true";
+  try {
+    const closed = JSON.parse((await quiet(() => profileGet(get()))).body);
+    assert.equal(typeof closed.test_models.chat, "string");
+    assert.ok(closed.test_models.chat.length > 0, "no chat default");
+    assert.equal(typeof closed.test_models.vision, "string");
+  } finally { delete process.env.DISABLE_SIGNUP; }
+});
 await check("visibleAvatarId: null and junk are null", () => {
   assert.equal(visibleAvatarId(null, VERIFIED), null);
   assert.equal(visibleAvatarId(42, VERIFIED), null);
