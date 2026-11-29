@@ -33,6 +33,7 @@ import { blocksCannabis } from "../lib/ageDetect.js";
 import { detectCrisis } from "../lib/crisisDetect.js";
 import { detectSubstance } from "../lib/substanceDetect.js";
 import { openrouterChat } from "../lib/openrouter.js";
+import { readTestModel, testModelError } from "../lib/testModels.js";
 import {
   AI_MODEL_VISION,
   AI_MODEL_VISION_FALLBACK,
@@ -85,6 +86,14 @@ export async function handler(event) {
   if (!image.ok) {
     return jsonResponse(400, { error: image.error, code: "bad_image" });
   }
+
+  // The test site's model box (lib/testModels.js). Ignored unless signups
+  // are closed. Checked before a photo is claimed, so a typo costs nothing.
+  const testModel = readTestModel(body.model);
+  if (testModel.error) {
+    return jsonResponse(400, { error: testModel.error, code: "bad_test_model" });
+  }
+  const visionModel = testModel.model || AI_MODEL_VISION;
 
   try {
     // ── The thread: theirs, and a plant thread ──────────────────────
@@ -183,8 +192,9 @@ export async function handler(event) {
       issues: allIssues(),
     });
 
+    let visionFailure = null;
     const aiData = await openrouterChat(
-      AI_MODEL_VISION,
+      visionModel,
       messages,
       {
         // An observation, not a riff. Same read for the same photo.
@@ -209,7 +219,9 @@ export async function handler(event) {
       },
       {
         timeoutMs: OPENROUTER_TIMEOUT_VISION_MS,
-        fallbackModel: AI_MODEL_VISION_FALLBACK,
+        // A test-site model reads alone, so the read you get is that model's.
+        fallbackModel: testModel.model ? null : AI_MODEL_VISION_FALLBACK,
+        onFailure: (f) => { visionFailure = f; },
       }
     );
 
@@ -217,10 +229,11 @@ export async function handler(event) {
       // OpenRouter does not bill a failed request, so the user shouldn't pay
       // a photo for it either.
       await releasePhotoRead(supabaseAdmin, claim.id);
-      return jsonResponse(502, { error: "Couldn't read the photo right now", code: "vision_unavailable" });
+      const error = testModel.model ? testModelError(testModel.model, visionFailure) : "Couldn't read the photo right now";
+      return jsonResponse(502, { error, code: "vision_unavailable" });
     }
 
-    const model = aiData.model || AI_MODEL_VISION;
+    const model = aiData.model || visionModel;
     const tokens_in = aiData.usage?.prompt_tokens || 0;
     const tokens_out = aiData.usage?.completion_tokens || 0;
     const raw = aiData.choices?.[0]?.message?.content || "";
@@ -239,7 +252,10 @@ export async function handler(event) {
         tokens_out,
       });
       console.error("photo read unparseable:", JSON.stringify({ thread_id, model, raw_len: raw.length }));
-      return jsonResponse(502, { error: "Couldn't make sense of that photo", code: "vision_unreadable" });
+      const error = testModel.model
+        ? `test model ${testModel.model} answered, but not in the read format StoneHead needs`
+        : "Couldn't make sense of that photo";
+      return jsonResponse(502, { error, code: "vision_unreadable" });
     }
 
     if (read.dropped_ids.length) {

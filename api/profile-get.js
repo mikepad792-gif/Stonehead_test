@@ -22,7 +22,8 @@ import { FREE_DAILY_LIMIT, TOS_VERSION } from "../lib/constants.js";
 import { getPhotoQuota } from "../lib/photoStore.js";
 import { hasActivePass, photoLimits, refundCooldownUntil } from "../lib/passStatus.js";
 import { visibleAvatarId } from "../lib/avatars.js";
-import { PHOTO_DAILY_LIMIT, PHOTO_DAILY_LIMIT_UNLIMITED } from "../lib/config.js";
+import { PHOTO_DAILY_LIMIT, PHOTO_DAILY_LIMIT_UNLIMITED, AI_MODEL_CHAT, AI_MODEL_VISION } from "../lib/config.js";
+import { testModelsEnabled } from "../lib/testModels.js";
 
 export async function handler(event) {
   if (event.httpMethod !== "GET") {
@@ -142,5 +143,9 @@ export async function handler(event) {
     // the modal on this rather than on the raw timestamp, so the
     // version-comparison rule lives in one place.
     tos_pending: user.tos_version !== TOS_VERSION,
+    // Test site only (lib/testModels.js): its presence shows the model boxes
+    // in the profile menu, and the values are what a blank box falls back to.
+    // Left out entirely when signups are open.
+    ...(testModelsEnabled() ? { test_models: { chat: AI_MODEL_CHAT, vision: AI_MODEL_VISION } } : {}),
   });
 }

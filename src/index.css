@@ -349,6 +349,11 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   font-family: var(--font-mono); font-size: 11px;
   color: var(--text-muted); text-align: center; padding-bottom: 6px;
 }
+/* Test site: which typed model is answering (lib/testModels.js). */
+.sh-test-model-badge {
+  font-family: var(--font-mono); font-size: 11px; color: var(--green-glow);
+  text-align: center; padding-bottom: 6px; overflow-wrap: anywhere;
+}
 .sh-input-form { display: flex; gap: 8px; align-items: flex-end; }
 .sh-chat-input {
   flex: 1; background: var(--bg-primary); border: 1px solid var(--border-default);
@@ -833,6 +838,18 @@ button.sh-profile-avatar .sh-avatar-face { border-radius: 50%; }
 .sh-profile-settings { display: flex; flex-direction: column; gap: 10px; }
 .sh-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--text-secondary); cursor: pointer; }
 .sh-setting input { accent-color: var(--green-primary); width: 18px; height: 18px; flex-shrink: 0; }
+/* Test site model boxes in the profile menu (lib/testModels.js). */
+.sh-test-models { display: flex; flex-direction: column; gap: 12px; }
+.sh-test-models h3 { margin-bottom: 0; }
+.sh-test-model { display: flex; flex-direction: column; gap: 6px; }
+.sh-test-model label { font-size: 14px; color: var(--text-secondary); }
+.sh-test-model-row { display: flex; gap: 8px; }
+.sh-test-model-row .sh-input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 16px; }
+.sh-test-model-clear {
+  background: none; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; padding: 0 12px; cursor: pointer;
+}
+.sh-test-model-hint { font-family: var(--font-mono); font-size: 11px; color: #c4a050; }
 .sh-photo-count-line { margin: -2px 0 0 36px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
 .sh-rollover-card { display: flex; flex-direction: column; gap: 10px; }
 .sh-rollover-card h2 { font-size: 18px; color: var(--text-primary); margin: 0; }

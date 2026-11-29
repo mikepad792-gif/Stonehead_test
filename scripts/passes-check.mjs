@@ -370,6 +370,55 @@ await check("photo-read: limits come from the environment, by pass status", asyn
   ]);
 });
 
+// The test site's model box (lib/testModels.js), on the photo read.
+{
+  const baseFetch = globalThis.fetch;
+  let visionModels = [];
+  globalThis.fetch = async (url, init) => { visionModels.push(JSON.parse(init.body).model); return baseFetch(url, init); };
+  const { AI_MODEL_VISION } = await import("../lib/config.js");
+  const LUNA = "openai/gpt-6-luna";
+  const onTestSite = async (fn) => {
+    process.env.DISABLE_SIGNUP = "true";
+    try { await fn(); } finally { delete process.env.DISABLE_SIGNUP; }
+  };
+  await check("photo-read, signups open: a typed model is ignored", async () => {
+    visionModels = [];
+    claimResult = { data: { id: "read-3", needs_confirm: false, photos: QUOTA }, error: null };
+    const r = await send({ model: LUNA });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(visionModels[0], AI_MODEL_VISION);
+  });
+  await check("photo-read, test site: the typed model reads alone", () => onTestSite(async () => {
+    visionModels = [];
+    claimResult = { data: { id: "read-4", needs_confirm: false, photos: QUOTA }, error: null };
+    const r = await send({ model: LUNA });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(visionModels, [LUNA]);
+  }));
+  await check("photo-read, test site: a failing typed model, no fallback, says why, photo released", () => onTestSite(async () => {
+    visionModels = []; released = [];
+    visionOk = false;
+    claimResult = { data: { id: "read-5", needs_confirm: false, photos: QUOTA }, error: null };
+    const r = await send({ model: LUNA });
+    visionOk = true;
+    assert.equal(r.statusCode, 502);
+    assert.deepEqual(visionModels, [LUNA], "a fallback model was tried");
+    const b = JSON.parse(r.body);
+    assert.equal(b.code, "vision_unavailable");
+    assert.match(b.error, /^test model openai\/gpt-6-luna failed \(500\)/);
+    assert.deepEqual(released, ["read-5"]);
+  }));
+  await check("photo-read, test site: not an OpenRouter id is a 400 before a photo is claimed", () => onTestSite(async () => {
+    visionModels = []; claimArgs = [];
+    const r = await send({ model: "luna" });
+    assert.equal(r.statusCode, 400);
+    assert.equal(JSON.parse(r.body).code, "bad_test_model");
+    assert.equal(claimArgs.length, 0, "a photo was claimed");
+    assert.equal(visionModels.length, 0);
+  }));
+  globalThis.fetch = baseFetch;
+}
+
 // ── profile/settings ────────────────────────────────────────────────
 let settingsPatch = null;
 supabaseAdmin.from = () => {
