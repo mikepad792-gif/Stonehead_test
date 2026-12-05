@@ -1108,6 +1108,16 @@ export async function handler(event) {
               "x-internal-secret": process.env.INTERNAL_TASK_SECRET,
             },
             body: JSON.stringify({ user_id, thread_id, tab }),
+          }).then((res) => {
+            // A background function answers 202. Anything else means the
+            // postwork (titles, summaries) never ran. Logs the status and
+            // the host called only, no user data.
+            if (res.status !== 202) {
+              console.error("postwork invoke unexpected status:", JSON.stringify({
+                status: res.status,
+                host: (() => { try { return new URL(process.env.URL).host; } catch { return "bad URL env"; } })(),
+              }));
+            }
           }).catch((e) => {
             console.error("postwork invoke failed (non-blocking):", e.message);
           })
