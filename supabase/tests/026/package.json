@@ -1,0 +1,6 @@
+{
+  "name": "stonehead-026-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@electric-sql/pglite": "0.3.11" }
+}
