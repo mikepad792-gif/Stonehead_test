@@ -84,6 +84,11 @@ import {
   fetchSessionMemories,
   fetchPinnedMemories,
   formatSessionMemoryBlock,
+  matchSessionMemories,
+  selectSessionMemories,
+  injectedSessionMemories,
+  logMemoryRetrievals,
+  TURN_INJECT_LIMIT,
 } from "../lib/sessionMemory.js";
 import { stripModelTags, stripLongDashes } from "../lib/sanitize.js";
 import { APP_VERSION } from "../src/version.js";
@@ -223,15 +228,20 @@ export async function handler(event) {
     // user 404, then history 500), so every error response is unchanged.
     // History for a thread this user doesn't own may get read, but it is
     // never used or returned: the ownership check rejects first.
-    // fetchSessionMemories and fetchPinnedMemories never throw (they log and
-    // return []), so starting them early is safe, and on the early-return
-    // paths they are simply unused.
+    // fetchSessionMemories, fetchPinnedMemories and matchSessionMemories never
+    // throw (they log and return []), so starting them early is safe, and on
+    // the early-return paths they are simply unused. matchSessionMemories is
+    // the v2.5 relevance read (match_memories() in SQL): one more query per
+    // turn, run alongside the others rather than after them. It reads only
+    // the user's own summaries (p_user), so a foreign thread_id can't leak
+    // anything, and the ownership check below rejects that turn anyway.
     const [
       { data: thread, error: threadError },
       { data: user, error: userError },
       { data: recentHistory, error: historyError },
       memories,
       pinnedMemories,
+      memoryMatches,
     ] = await Promise.all([
       supabaseAdmin
         .from("threads")
@@ -253,6 +263,7 @@ export async function handler(event) {
         .limit(20),
       fetchSessionMemories(user_id),
       fetchPinnedMemories(user_id),
+      matchSessionMemories(user_id, thread_id, text),
     ]);
 
     // ── Verify thread ownership ───────────────────────────────────────
@@ -640,12 +651,27 @@ export async function handler(event) {
     // keep, so they go in ahead of the recent summaries. Not on a safety turn,
     // where the one-memory rule above stands (formatSessionMemoryBlock drops
     // them there).
-    // `memories` and `pinnedMemories` were fetched in the parallel block at
-    // the top of the handler.
-    const memBlock = formatSessionMemoryBlock(memories, {
+    // RELEVANCE, NOT RECENCY (v2.5 Phase A). The old block was the 3 most
+    // recent summaries by date, so anything older than a few days never came
+    // back (4 of 53 recall tests in the Dec 5 benchmark). Now: up to 3
+    // summaries that match this message (match_memories, other threads only),
+    // plus the single most recent summary from another thread for continuity.
+    // No strong match means just that one, never weak padding. Grounding:
+    // one retrieved memory at most. Safety mode: the continuity one only.
+    // The exclusion filter runs again on read inside selectSessionMemories.
+    // `memories`, `pinnedMemories` and `memoryMatches` were fetched in the
+    // parallel block at the top of the handler.
+    const selectedMemories = selectSessionMemories({
+      matches: memoryMatches,
+      recent: memories,
+      threadId: thread_id,
       safetyMode: !!safetyMode,
-      pinned: pinnedMemories,
-    }); // "" if none
+      frame,
+    });
+    const memOpts = { safetyMode: !!safetyMode, pinned: pinnedMemories, limit: TURN_INJECT_LIMIT };
+    // Exactly what the block below prints, for the memory_retrievals log.
+    const injectedMemories = injectedSessionMemories(selectedMemories, memOpts);
+    const memBlock = formatSessionMemoryBlock(selectedMemories, memOpts); // "" if none
     systemPrompt = systemPrompt + memBlock;
 
     // Which history entries this thread has already been shown. Computed once
@@ -1079,6 +1105,17 @@ export async function handler(event) {
     // when postwork does not run. Error handling is unchanged: each one
     // either logs and continues or is ignored, exactly as before.
     await Promise.all([
+      // Every summary injected into this turn, logged against the saved user
+      // message (v2.5 Phase A). The log needs that message's id, so it waits
+      // for the insert above; it never throws.
+      logMemoryRetrievals({
+        userId: user_id,
+        threadId: thread_id,
+        turnMsgId: userRow?.id,
+        memories: injectedMemories,
+        frame,
+      }),
+
       // Update thread timestamp (and the safety-turn title reset above).
       supabaseAdmin
         .from("threads")
