@@ -1,8 +1,8 @@
 // api/chat-postwork-background.js
 // POST /.netlify/functions/chat-postwork-background  (internal only)
 //
-// All post-response work for a chat exchange: thread title, session memory,
-// consolidation, conversational strain save. The `-background` suffix makes
+// All post-response work for a chat exchange: thread title, segment summaries
+// and facts (v2.5 Phase B), conversational strain save. The `-background` suffix makes
 // Netlify run this async with a 15-minute budget (the caller gets a 202
 // immediately) — a sync Lambda freezes the moment its handler resolves, so
 // detached promises inside chat-send were lost or deferred to the next thaw.
@@ -15,9 +15,9 @@
 // Idempotency: background functions have at-least-once semantics, so a
 // retry may re-run the whole body. That is safe because every step already
 // guards itself — the title writes only while the thread still wears a
-// default name, maybeWriteSessionMemory checks for an existing row,
-// maybeConsolidate gates on last_consolidated_at, and addLikedStrain
-// dedupes case-insensitively.
+// default name, save_segment claims each segment once (a second writer gets
+// claimed=false and discards its work), and addLikedStrain dedupes
+// case-insensitively.
 
 import { errorResponse, jsonResponse, safeEqual } from "../lib/auth.js";
 import { supabaseAdmin } from "../lib/supabase.js";
@@ -25,8 +25,7 @@ import { DEFAULT_TITLES } from "../lib/constants.js";
 import { generateTopicTitle } from "../lib/titleGen.js";
 import { threadEverFired } from "../lib/crisisDetect.js";
 import { detectSubstance } from "../lib/substanceDetect.js";
-import { maybeWriteSessionMemory } from "../lib/sessionMemory.js";
-import { maybeConsolidate } from "../lib/consolidateMemory.js";
+import { closeDueSegments } from "../lib/segmentMemory.js";
 import { detectSaveIntent } from "../lib/saveIntent.js";
 import { addLikedStrain } from "../lib/likedStrains.js";
 
@@ -114,23 +113,20 @@ export async function handler(event) {
     console.error("postwork title failed:", e.message);
   }
 
-  // ── Session memory ──────────────────────────────────────────────────
+  // ── Segment summaries and facts (v2.5 Phase B) ──────────────────────
+  // Closes this user's segments that went 5 minutes quiet (switching or
+  // starting a thread closes the last one almost right away), or hit 40
+  // unsummarized messages. The thread just written to is never quiet, so it
+  // only closes here at 40. Users who don't come back are covered by the
+  // 15-minute sweep (api/memory-sweep.js). Replaced the once-at-message-8
+  // writer and consolidateMemory (the nightly dream pass took its job).
   try {
-    await maybeWriteSessionMemory({
-      threadId: thread_id,
-      userId: user_id,
-      tab,
-      transcript: messages,
-    });
+    const closed = await closeDueSegments({ userId: user_id });
+    if (closed.length) {
+      console.log("postwork segments:", JSON.stringify(closed.map((r) => r.status)));
+    }
   } catch (e) {
-    console.error("postwork session memory failed:", e.message);
-  }
-
-  // ── Consolidation ───────────────────────────────────────────────────
-  try {
-    await maybeConsolidate({ userId: user_id });
-  } catch (e) {
-    console.error("postwork consolidation failed:", e.message);
+    console.error("postwork segments failed:", e.message);
   }
 
   // ── Conversational strain save (plant tab only) ─────────────────────
