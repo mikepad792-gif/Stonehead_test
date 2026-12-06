@@ -90,6 +90,7 @@ import {
   logMemoryRetrievals,
   TURN_INJECT_LIMIT,
 } from "../lib/sessionMemory.js";
+import { fetchUserFacts, selectFacts, formatFactsBlock } from "../lib/userFacts.js";
 import { stripModelTags, stripLongDashes } from "../lib/sanitize.js";
 import { APP_VERSION } from "../src/version.js";
 import {
@@ -242,6 +243,7 @@ export async function handler(event) {
       memories,
       pinnedMemories,
       memoryMatches,
+      userFacts,
     ] = await Promise.all([
       supabaseAdmin
         .from("threads")
@@ -264,6 +266,8 @@ export async function handler(event) {
       fetchSessionMemories(user_id),
       fetchPinnedMemories(user_id),
       matchSessionMemories(user_id, thread_id, text),
+      // The facts block (v2.5 Phase B): current user_facts, never throws.
+      fetchUserFacts(user_id),
     ]);
 
     // ── Verify thread ownership ───────────────────────────────────────
@@ -673,6 +677,18 @@ export async function handler(event) {
     const injectedMemories = injectedSessionMemories(selectedMemories, memOpts);
     const memBlock = formatSessionMemoryBlock(selectedMemories, memOpts); // "" if none
     systemPrompt = systemPrompt + memBlock;
+
+    // ── The facts block (v2.5 Phase B) ──────────────────────────────────
+    // The person's current facts (user_facts: their dog's name, their tent,
+    // their schedule), pinned first, then explicit, then most recently said,
+    // about 15 lines. The exclusion filter runs again on read inside
+    // selectFacts. Through fGate like every other block (unconditional today,
+    // like session memories). Not on a safety turn: the one-memory rule of
+    // Addendum C5 holds there, same as pins. Every fact shown is logged.
+    const injectedFacts = fGate("user_facts", frame, confidence)
+      ? selectFacts(userFacts, { safetyMode: !!safetyMode })
+      : [];
+    systemPrompt = systemPrompt + formatFactsBlock(injectedFacts);
 
     // Which history entries this thread has already been shown. Computed once
     // — both retrieval branches below use it, and neither should be able to
@@ -1113,6 +1129,7 @@ export async function handler(event) {
         threadId: thread_id,
         turnMsgId: userRow?.id,
         memories: injectedMemories,
+        facts: injectedFacts,
         frame,
       }),
 

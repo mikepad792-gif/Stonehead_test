@@ -18,6 +18,9 @@
 //      the current thread's own summary stays out, a safety turn gets only
 //      the continuity one, the filter runs on read, and every injected
 //      summary is logged to memory_retrievals against the saved user message.
+//   7. The facts block (v2.5 Phase B): current facts reach the prompt, pinned
+//      and explicit first, at most 15, filtered on read, never on a safety
+//      turn, and each one is logged with its fact_id.
 
 import assert from "node:assert/strict";
 
@@ -99,6 +102,7 @@ function query(table) {
         case "eq": return (c, v) => { filters.push((r) => r[c] === v); return b; };
         case "neq": return (c, v) => { filters.push((r) => r[c] !== v); return b; };
         case "in": return (c, vs) => { filters.push((r) => vs.includes(r[c])); return b; };
+        case "is": return (c, v) => { filters.push((r) => (r[c] ?? null) === v); return b; };
         case "order": return (col, o = {}) => { order = { col, asc: o.ascending !== false }; return b; };
         case "limit": return (n) => { limit = n; return b; };
         case "insert": return (p) => { op = "insert"; payload = p; return b; };
@@ -322,6 +326,8 @@ await check("retrieval: every injected summary is logged against the saved user 
   assert.deepEqual(log.map((r) => r.rank), [1, 2]);
   assert.equal(log[0].score, 0.8);
   assert.equal(log[1].score, null);
+  assert.deepEqual(log[0].matched_words, ["rocket"], "matched_words not logged");
+  assert.equal(log[1].matched_words, null);
 });
 
 await check("retrieval: no strong match injects only the most recent summary", async () => {
@@ -383,7 +389,9 @@ await check("select: the continuity one is not added twice, by id or by thread",
 await check("prompt: StoneHead never claims to have no memory", () => {
   const flat = CHARACTER_CORE.replace(/\s+/g, " ");
   assert.ok(flat.includes("never say you don't have memory of past conversations"));
-  assert.ok(flat.includes("say you don't remember that one and ask"));
+  assert.ok(flat.includes("If something is in your notes, use it naturally and with its specifics"));
+  assert.ok(flat.includes("Only say you don't remember when it really isn't there"));
+  assert.ok(flat.includes("I don't think you've told me that one"));
   assert.ok(flat.includes("Only put words in their mouth that are actually in your notes or this chat"));
 });
 
@@ -432,6 +440,63 @@ await check("model box, test site: a crisis turn on a down typed model still get
   assert.ok(body.safetyCard, "no safety card");
   assert.deepEqual(modelCalls.map((c) => c.model), [LUNA]);
 }));
+
+// ── 7. The facts block (v2.5 Phase B) ───────────────────────────────
+const fact = (id, key, value, extra = {}) => ({ id, user_id: ME, fact_key: key, value, pinned: false, explicit: false,
+  said_at: "2026-11-01T00:00:00Z", superseded_at: null, source: "chat", ...extra });
+
+await check("facts: current facts reach the prompt, pinned and explicit first", async () => {
+  db.user_facts = [
+    fact("f-old", "grow.medium", "Coco coir", { said_at: "2026-09-01T00:00:00Z" }),
+    fact("f-pin", "pets.duke", "Boxer, limps on his back left leg", { pinned: true, said_at: "2026-08-01T00:00:00Z" }),
+    fact("f-gone", "grow.setup", "An old 2x2 tent", { superseded_at: "2026-10-01T00:00:00Z" }),
+    fact("f-new", "work.schedule", "Night shifts at the warehouse", { said_at: "2026-11-20T00:00:00Z" }),
+  ];
+  rpcMatches = [];
+  const { status } = await send(ORDINARY_TEXT);
+  assert.equal(status, 200);
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(sp.includes("[WHAT YOU KNOW ABOUT THEM"), "no facts block");
+  const at = (t) => sp.indexOf(t);
+  assert.ok(at("Pet Duke: Boxer") > 0 && at("Work schedule: Night shifts") > at("Pet Duke"), "pinned fact not first");
+  assert.ok(at("Grow medium: Coco coir") > at("Work schedule"), "older fact not after newer");
+  assert.ok(!sp.includes("An old 2x2 tent"), "a replaced value reached the prompt");
+});
+
+await check("facts: each fact shown is logged with its fact_id, after the summaries", async () => {
+  db.user_facts = [fact("f-1", "pets.duke", "Boxer", { said_at: "2026-11-02T00:00:00Z" }), fact("f-2", "grow.medium", "Soil")];
+  rpcMatches = [];
+  await send(ORDINARY_TEXT);
+  const log = db.memory_retrievals || [];
+  assert.deepEqual(log.map((r) => r.summary_id || r.fact_id), ["sm-recent", "f-1", "f-2"], JSON.stringify(log.map((r) => r.summary_id || r.fact_id)));
+  assert.deepEqual(log.map((r) => r.rank), [1, 2, 3]);
+  assert.ok(log.slice(1).every((r) => !r.summary_id && r.matched_words === null));
+});
+
+await check("facts: at most 15 lines", async () => {
+  db.user_facts = Array.from({ length: 22 }, (_, i) =>
+    fact(`f-${i}`, `other.thing_${i}`, `Fact number ${i}`, { said_at: new Date(Date.UTC(2026, 10, 1 + i)).toISOString() }));
+  await send(ORDINARY_TEXT);
+  const lines = systemPrompt(modelCalls[0]).split("\n").filter((l) => /^- Thing \d+: Fact number/.test(l));
+  assert.equal(lines.length, 15);
+});
+
+await check("facts: the exclusion filter runs on read", async () => {
+  db.user_facts = [fact("f-bad", "other.age", "User is 15 years old"), fact("f-ok", "pets.duke", "Boxer")];
+  await send(ORDINARY_TEXT);
+  const sp = systemPrompt(modelCalls[0]);
+  assert.ok(!sp.includes("15 years old"), "a filtered fact reached the prompt");
+  assert.ok(sp.includes("Pet Duke: Boxer"));
+  assert.ok(!(db.memory_retrievals || []).some((r) => r.fact_id === "f-bad"), "a filtered fact was logged as shown");
+});
+
+await check("facts: none on a safety turn, and none logged", async () => {
+  db.user_facts = [fact("f-1", "pets.duke", "Boxer")];
+  mode = "http500";
+  await send(CRISIS_TEXT);
+  for (const c of modelCalls) assert.ok(!systemPrompt(c).includes("[WHAT YOU KNOW ABOUT THEM"), "facts block on a safety turn");
+  assert.ok(!(db.memory_retrievals || []).some((r) => r.fact_id), "a fact was logged on a safety turn");
+});
 
 if (failures.length) {
   console.log(failures.join("\n"));

@@ -1,0 +1,476 @@
+// Tests 027_memory_2_5_b.sql and the Phase B memory writers on Postgres 17 (PGlite), on every
+// migration in supabase/migrations applied in order. The writers in lib/ run end to end against it
+// through a small supabase-js stand-in (pgliteSupabase.mjs); only the model is stubbed.
+//
+//   cd supabase/tests/026 && npm i && node test027.mjs
+//
+// Part 1  match floor and filler, matched_words in the log
+// Part 2  segments close on quiet and at 40 messages; a duplicate writer is refused; facts replace
+//         with history kept; only used memories get fresher
+// Part 3  the dream pass: time fixed, contradictions replaced, locked facts untouched, blocked or
+//         invented details never written, duplicates merged, as-of and cursor
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { pgliteSupabase } from "./pgliteSupabase.mjs";
+import { SEED, DEMO_USER, CURRENT, seedSql, threadId } from "../../../scripts/memory-match-seed.mjs";
+
+process.env.SUPABASE_URL ||= "http://localhost";
+process.env.SUPABASE_ANON_KEY ||= "x";
+process.env.SUPABASE_SERVICE_ROLE_KEY ||= "x";
+process.env.AI_MODEL ||= "test/model";
+process.env.OPENROUTER_API_KEY ||= "x";
+
+const MIGRATIONS = fileURLToPath(new URL("../../migrations/", import.meta.url));
+const db = new PGlite();
+const q = async (sql, params = []) => (await db.query(sql, params)).rows;
+const one = async (sql, params = []) => (await q(sql, params))[0];
+let pass = 0, fail = 0;
+const ok = (cond, name, extra = "") => {
+  if (cond) pass++; else fail++;
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`);
+};
+
+await db.exec(`
+  create role anon; create role authenticated; create role service_role;
+  create schema if not exists auth;
+  create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+  create function public.uuid_generate_v4() returns uuid language sql volatile as $$ select gen_random_uuid() $$;
+`);
+for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
+  await db.exec(readFileSync(MIGRATIONS + f, "utf8").replace(/create extension[^;]*;/gi, ""));
+}
+await db.exec("grant select, insert, update, delete on all tables in schema public to anon, authenticated, service_role");
+
+// The lib modules talk to PGlite; the model is a stub each test sets.
+const { supabaseAdmin } = await import("../../../lib/supabase.js");
+Object.assign(supabaseAdmin, pgliteSupabase(db));
+let modelReply = () => ({});
+let modelCalls = [];
+globalThis.fetch = async (_url, init = {}) => {
+  const body = JSON.parse(init.body);
+  modelCalls.push(body);
+  const content = JSON.stringify(modelReply(body));
+  return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }),
+    { status: 200, headers: { "Content-Type": "application/json" } });
+};
+const quiet = (fn) => async (...a) => {
+  const saved = [console.warn, console.log];
+  console.warn = () => {}; console.log = () => {};
+  try { return await fn(...a); } finally { [console.warn, console.log] = saved; }
+};
+const { selectSessionMemories, logMemoryRetrievals } = await import("../../../lib/sessionMemory.js");
+const { writeSegment: writeSegmentLoud, closeDueSegments } = await import("../../../lib/segmentMemory.js");
+const { runDream: runDreamLoud, backfillFacts, checkChange, ungrounded } = await import("../../../lib/dreamMemory.js");
+const { checkFact, normalizeFactKey } = await import("../../../lib/userFacts.js");
+const writeSegment = quiet(writeSegmentLoud);
+const runDream = quiet(runDreamLoud);
+
+const NOW = Date.now();
+const ago = (min) => new Date(NOW - min * 60000).toISOString();
+async function user(email) {
+  return (await one("insert into users (email, username, password_hash) values ($1, $1, 'x') returning id", [email])).id;
+}
+async function thread(u, tab = "vibe", updatedMin = 0) {
+  return (await one("insert into threads (user_id, tab, updated_at, created_at) values ($1,$2,$3,$3) returning id",
+    [u, tab, ago(updatedMin)])).id;
+}
+// Messages one minute apart, ending endMin minutes ago. texts: [role, content] or a count.
+async function msgs(t, texts, endMin = 0) {
+  const list = typeof texts === "number"
+    ? Array.from({ length: texts }, (_, i) => [i % 2 === 0 ? "user" : "assistant", `${i % 2 === 0 ? "user" : "assistant"} message ${i + 1}`])
+    : texts;
+  const ids = [];
+  for (let i = 0; i < list.length; i++) {
+    const [role, content] = list[i];
+    ids.push((await one("insert into messages (thread_id, role, content, created_at) values ($1,$2,$3,$4) returning id",
+      [t, role, content, ago(endMin + (list.length - 1 - i))])).id);
+  }
+  await q("update threads set updated_at = $2 where id = $1", [t, ago(endMin)]);
+  return ids;
+}
+const due = (u, quietWin = "30 minutes") =>
+  q("select thread_id from threads_to_summarize(p_user => $1, p_quiet => $2::interval)", [u, quietWin])
+    .then((r) => r.map((x) => x.thread_id));
+
+// ================================================================ Part 1: retrieval
+await db.exec(seedSql(DEMO_USER));
+const match = (msg) => q("select * from match_memories($1, $2, $3)", [DEMO_USER, CURRENT, msg]);
+const recent = await q("select id, thread_id, summary, created_at from session_memories where user_id = $1 order by created_at desc limit 5", [DEMO_USER]);
+const seedIdx = (needle) => SEED.findIndex(([, , s]) => s.includes(needle));
+const boxerThread = threadId(seedIdx("boxer Duke"));
+const darkThread = threadId(seedIdx("dark matter"));
+const recentThread = threadId(0);
+
+{
+  const m = await match("my boxer is limping again");
+  ok(m.length === 1 && m[0].thread_id === boxerThread, "(a) 'my boxer is limping again' finds the boxer chat and nothing else",
+    JSON.stringify(m.map((x) => x.matched_words)));
+  const picked = selectSessionMemories({ matches: m, recent, threadId: CURRENT });
+  ok(picked.map((p) => p.thread_id).join() === [boxerThread, recentThread].join(),
+    "(a) injected: the boxer chat, then the most recent one");
+}
+{
+  const m = await match("do you remember that idea i mentioned a while back");
+  ok(m.length === 0, "(b) a memory question with only filler matches nothing (not the dark-matter idea chat)",
+    JSON.stringify(m.map((x) => x.matched_words)));
+  const picked = selectSessionMemories({ matches: m, recent, threadId: CURRENT });
+  ok(picked.length === 1 && picked[0].thread_id === recentThread, "(b) injects only the most recent summary");
+}
+{
+  const m = await match("lol ok");
+  const picked = selectSessionMemories({ matches: m, recent, threadId: CURRENT });
+  ok(m.length === 0 && picked.length === 1 && picked[0].thread_id === recentThread, "(c) 'lol ok' injects only the most recent summary");
+}
+{
+  // "seedling" is in 3 summaries, "tray" in 1: one shared ordinary word isn't enough, a unique one is.
+  ok((await match("the seedling situation")).length === 0, "one word found in several summaries is not a match");
+  const two = await match("seedling height under the light");
+  ok(two.some((x) => x.matched_words.length >= 2), "two distinct matched words are a match",
+    JSON.stringify(two.map((x) => x.matched_words)));
+  const uniq = await match("that tray is cursed");
+  ok(uniq.length === 1 && uniq[0].matched_words.join() === "tray", "one word found in only one summary is a match");
+  ok((await match("dark matter detectors")).some((x) => x.thread_id === darkThread), "the dark-matter chat still comes back when asked about");
+}
+{
+  const [msg] = await msgs(CURRENT, [["user", "my boxer is limping again"]]);
+  const m = await match("my boxer is limping again");
+  await logMemoryRetrievals({ userId: DEMO_USER, threadId: CURRENT, turnMsgId: msg,
+    memories: selectSessionMemories({ matches: m, recent, threadId: CURRENT }), frame: "routine" });
+  const rows = await q("select rank, matched_words, summary_id from memory_retrievals where turn_msg_id = $1 order by rank", [msg]);
+  ok(rows.length === 2 && rows[0].matched_words.join() === "boxer,limp" && rows[1].matched_words === null,
+    "matched_words is logged for a match, null for the continuity summary", JSON.stringify(rows.map((r) => r.matched_words)));
+}
+await q("delete from users where id = $1", [DEMO_USER]);
+
+// ================================================================ Part 2: segments
+const U = await user("seg@test");
+
+// --- when a segment is due
+{
+  const quietT = await thread(U); await msgs(quietT, 6, 31);
+  const recentT = await thread(U); await msgs(recentT, 6, 10);
+  const fullT = await thread(U); await msgs(fullT, 40, 0);
+  const oneTurnT = await thread(U); await msgs(oneTurnT, [["user", "hey"], ["assistant", "hey"]], 45);
+  let d = await due(U);
+  ok(d.includes(quietT), "a segment quiet for 30 minutes is due (sweep window)");
+  ok(!d.includes(recentT), "one quiet for 10 minutes is not, on the sweep window");
+  ok((await due(U, "5 minutes")).includes(recentT), "but is on postwork's 5-minute window");
+  ok(d.includes(fullT), "40 unsummarized messages are due even while the thread is active");
+  ok(!d.includes(oneTurnT), "one user turn is never due");
+  await q("delete from threads where user_id = $1", [U]);
+}
+
+// --- the writer, end to end, on a 12-message thread with the important part after message 10
+const LATE = "Oh and I named the new clone Banana Haze, it goes into the 3x3 tent on the 15th.";
+const T1 = await thread(U, "plant");
+const t1Msgs = await msgs(T1, [
+  ["user", "hey man, my tent is finally set up"], ["assistant", "nice, what size?"],
+  ["user", "2x4 with a Spider Farmer light"], ["assistant", "solid light"],
+  ["user", "I'm growing in soil this time"], ["assistant", "soil is forgiving"],
+  ["user", "my boxer Duke keeps sniffing around it"], ["assistant", "ha, guard dog"],
+  ["user", "yeah he's a good boy"], ["assistant", "for sure"],
+  ["user", LATE], ["assistant", "Banana Haze, love that"],
+], 31);
+
+modelReply = (body) => {
+  const prompt = body.messages[1].content;
+  return {
+    summary: "Set up a 2x4 tent with a Spider Farmer light, growing in soil. Their boxer Duke keeps sniffing around the tent. " +
+      (prompt.includes("Banana Haze") ? "Near the end they said they named a new clone Banana Haze; it goes into a 3x3 tent on the 15th." : ""),
+    frame_tag: "routine",
+    facts: [
+      { key: "grow.setup", value: "2x4 tent with a Spider Farmer light" },
+      { key: "grow.medium", value: "Soil" },
+      { key: "pets.duke", value: "Boxer who sniffs around the tent" },
+      { key: "other.next_clone", value: "Clone named Banana Haze going into a 3x3 tent on the 15th" },
+      { key: "grow.lights", value: "a key that is not on the list" },
+      { key: "location.city", value: "Oakland" },
+    ],
+    used: [],
+  };
+};
+{
+  modelCalls = [];
+  const r = await writeSegment({ threadId: T1 });
+  ok(r.status === "saved", "the writer saves a segment", JSON.stringify(r));
+  ok(modelCalls.length === 1 && modelCalls[0].max_tokens >= 1000, "one model call with at least 1000 tokens of room",
+    String(modelCalls[0]?.max_tokens));
+  ok(modelCalls[0].messages[1].content.includes("Banana Haze"), "the model sees what was said after message 10");
+  const sm = await one("select * from session_memories where thread_id = $1", [T1]);
+  ok(sm && sm.summary.includes("Banana Haze"), "something said after message 10 ends up in the summary");
+  ok(sm.segment_start.getTime() === (await one("select created_at from messages where id = $1", [t1Msgs[0]])).created_at.getTime() &&
+     sm.segment_end.getTime() === (await one("select created_at from messages where id = $1", [t1Msgs[11]])).created_at.getTime(),
+     "the summary covers the segment's first to last message");
+  const th = await one("select summarized_through from threads where id = $1", [T1]);
+  ok(th.summarized_through.getTime() === sm.segment_end.getTime(), "the thread's pointer moved to the segment's end");
+  const facts = await q("select fact_key, value, source, source_thread_id from user_facts where user_id = $1 and superseded_at is null order by fact_key", [U]);
+  ok(facts.some((f) => f.fact_key === "other.next_clone" && f.value.includes("Banana Haze")), "...and in a fact");
+  ok(facts.every((f) => f.source === "chat" && f.source_thread_id === T1), "segment facts carry source chat and their thread");
+  ok(!facts.some((f) => f.fact_key === "grow.lights" || f.fact_key.startsWith("location.")), "keys off the list, and a city, are refused");
+  ok((await writeSegment({ threadId: T1 })).status === "empty", "nothing left to write: empty");
+}
+
+// --- a duplicate writer
+{
+  const T = await thread(U); const ids = await msgs(T, 4, 40);
+  const a = await one("select save_segment($1, $2, $3, 'first', 'routine', null, 4) as r", [T, ids[0], ids[3]]);
+  const b = await one("select save_segment($1, $2, $3, 'second', 'routine', null, 4) as r", [T, ids[0], ids[3]]);
+  ok(a.r.claimed === true && b.r.claimed === false, "save_segment: a second writer for the same segment gets claimed=false");
+  const T2 = await thread(U); await msgs(T2, 6, 40);
+  modelReply = () => ({ summary: "Talked about the weather and a road trip to Utah.", frame_tag: "routine",
+    facts: [{ key: "other.road_trip", value: "Road trip to Utah" }], used: [] });
+  const both = await Promise.all([writeSegment({ threadId: T2 }), writeSegment({ threadId: T2 })]);
+  const n = await one("select count(*)::int as n from session_memories where thread_id = $1", [T2]);
+  ok(n.n === 1, "two writers racing on one segment save one summary", JSON.stringify(both.map((x) => x.status)));
+  ok(both.some((x) => x.status === "not_claimed" || x.status === "empty"), "the loser discards its work");
+  const f = await one("select count(*)::int as n from user_facts where user_id = $1 and fact_key = 'other.road_trip'", [U]);
+  ok(f.n === 1, "the loser writes no facts");
+}
+
+// --- 40 messages
+{
+  const T = await thread(U); const ids = await msgs(T, 45, 0);
+  modelReply = () => ({ summary: "A long chat about lights.", frame_tag: "routine", facts: [], used: [] });
+  await writeSegment({ threadId: T });
+  const sm = await one("select message_count, segment_end from session_memories where thread_id = $1", [T]);
+  const end = await one("select created_at from messages where id = $1", [ids[39]]);
+  ok(sm.message_count === 40 && sm.segment_end.getTime() === end.created_at.getTime(), "a 45-message thread closes its first 40 as one segment");
+  const open = await one("select count(*)::int as n from open_segment($1)", [T]);
+  ok(open.n === 5, "the last 5 stay open for the next segment");
+}
+
+// --- safety turns and the exclusion filter
+{
+  const T = await thread(U);
+  await msgs(T, [["user", "hey"], ["assistant", "yo"], ["user", "i want to kill myself"], ["assistant", "I'm here"]], 40);
+  modelCalls = [];
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_short" && modelCalls.length === 0, "a segment left with < 2 user turns after the safety drop closes empty, no model call", r.status);
+  ok((await q("select 1 from session_memories where thread_id = $1", [T])).length === 0 && (await due(U, "1 minute")).every((x) => x !== T),
+    "...and is not retried");
+
+  const T2 = await thread(U); await msgs(T2, 6, 40);
+  modelReply = () => ({ summary: "User is 15 and stressed about school.", frame_tag: "challenge",
+    facts: [{ key: "other.age", value: "User is 15 years old" }, { key: "pets.milo", value: "A cat named Milo" }], used: [] });
+  const r2 = await writeSegment({ threadId: T2 });
+  ok(r2.status === "closed_filtered" && (await q("select 1 from session_memories where thread_id = $1", [T2])).length === 0,
+    "a summary the exclusion filter blocks is not saved; the segment closes", r2.status);
+  const keys = (await q("select fact_key from user_facts where user_id = $1", [U])).map((x) => x.fact_key);
+  ok(!keys.includes("other.age") && keys.includes("pets.milo"), "a blocked fact is never written; a clean one from the same call is");
+}
+
+// --- a model that fails leaves the segment open
+{
+  const T = await thread(U); await msgs(T, 6, 40);
+  modelReply = () => "not json";
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "failed" && (await due(U)).includes(T), "a failed model call leaves the segment open for the next sweep", r.status);
+  await q("delete from threads where id = $1", [T]);
+}
+
+// --- facts: replaced, history kept
+{
+  const id1 = (await one("select upsert_fact($1, 'pets.duke', 'Boxer, limping on his back left leg') as id", [U])).id;
+  const id2 = (await one("select upsert_fact($1, 'pets.duke', 'Boxer, leg healed up') as id", [U])).id;
+  const rows = await q("select id, value, superseded_at, superseded_by from user_facts where user_id = $1 and fact_key = 'pets.duke' order by created_at", [U]);
+  const old = rows.find((r) => r.id === id1);
+  const cur = rows.filter((r) => r.superseded_at === null);
+  ok(cur.length === 1 && cur[0].id === id2 && cur[0].value === "Boxer, leg healed up", "a new value replaces the old one");
+  ok(old && old.superseded_at && old.superseded_by === id2, "the old value is kept as history, pointing at its replacement");
+}
+
+// --- only used memories get fresher
+{
+  const V = await user("use@test");
+  const old1 = await thread(V); await msgs(old1, 4, 5000);
+  const old2 = await thread(V); await msgs(old2, 4, 5000);
+  const sUsed = (await one("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at) values ($1,$2,'Talked about the Zkittlez harvest','routine','plant',$3) returning id", [V, old1, ago(5000)])).id;
+  const sUnused = (await one("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at) values ($1,$2,'Talked about guitar','routine','vibe',$3) returning id", [V, old2, ago(5000)])).id;
+  const fUsed = (await one("select upsert_fact($1, 'pets.rocket', 'A dog named Rocket') as id", [V])).id;
+  const fUnused = (await one("select upsert_fact($1, 'grow.medium', 'Coco') as id", [V])).id;
+  const T = await thread(V);
+  const ids = await msgs(T, [["user", "the zkittlez is done curing"], ["assistant", "nice, the one from the closet?"],
+    ["user", "yeah and rocket tried to eat it"], ["assistant", "classic Rocket"]], 40);
+  await logMemoryRetrievals({ userId: V, threadId: T, turnMsgId: ids[0], memories: [{ id: sUsed }, { id: sUnused }],
+    facts: [{ id: fUsed }, { id: fUnused }], frame: "routine" });
+  modelReply = (body) => {
+    const p = body.messages[1].content;
+    const label = (needle) => (p.split("\n").find((l) => l.includes(needle)) || "").split(" ")[0];
+    return { summary: "Their Zkittlez finished curing and their dog Rocket tried to eat it.", frame_tag: "routine",
+      facts: [], used: [label("Zkittlez harvest"), label("(fact pets.rocket)")] };
+  };
+  const r = await writeSegment({ threadId: T });
+  const sm = await q("select id, last_used_at, use_count from session_memories where id = any($1)", [[sUsed, sUnused]]);
+  const used = sm.find((x) => x.id === sUsed), unused = sm.find((x) => x.id === sUnused);
+  ok(r.status === "saved" && used.last_used_at && used.use_count === 1, "a summary the replies drew on gets last_used_at and use_count");
+  ok(unused.last_used_at === null && unused.use_count === 0, "an injected but unused summary does not");
+  const fr = await q("select id, last_used_at from user_facts where id = any($1)", [[fUsed, fUnused]]);
+  ok(fr.find((x) => x.id === fUsed).last_used_at && !fr.find((x) => x.id === fUnused).last_used_at, "same for facts");
+  const log = await q("select coalesce(summary_id, fact_id) as id, used from memory_retrievals where turn_msg_id = $1", [ids[0]]);
+  ok(log.length === 4 && log.every((l) => l.used === [sUsed, fUsed].includes(l.id)), "the retrieval log records used true/false");
+}
+
+// --- postwork's check
+{
+  const W = await user("post@test");
+  const quietT = await thread(W); await msgs(quietT, 6, 6);
+  const activeT = await thread(W); await msgs(activeT, 6, 0);
+  modelReply = () => ({ summary: "Chatted about a hike.", frame_tag: "routine", facts: [], used: [] });
+  const res = await quiet(closeDueSegments)({ userId: W });
+  ok(res.length === 1 && res[0].status === "saved" && (await q("select 1 from session_memories where thread_id = $1", [quietT])).length === 1,
+    "after a message, the user's thread quiet for 5 minutes is closed; the active one is not");
+}
+
+// ================================================================ Part 3: the dream pass
+const fact = (u, k, v, extra = "") => one(`select upsert_fact($1, $2, $3${extra}) as id`, [u, k, v]).then((x) => x.id);
+const current = (u) => q("select * from user_facts where user_id = $1 and superseded_at is null order by fact_key", [u]);
+const history = (u, k) => q("select * from user_facts where user_id = $1 and fact_key = $2 order by created_at", [u, k]);
+
+const D = await user("dream@test");
+const DT = await thread(D);
+// Segments said on Tuesday Dec 8 2026 and Thursday Dec 10.
+const TUE = "2026-12-08T20:00:00Z", THU = "2026-12-10T20:00:00Z", NEXT_MON = "2026-12-14T09:00:00Z";
+await q(`insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at, segment_start, segment_end)
+         values ($1, $2, $3, 'routine', 'vibe', now() - interval '2 hours', $4, $4),
+                ($1, $2, $5, 'routine', 'vibe', now() - interval '1 hour', $6, $6)`,
+  [D, DT,
+   "Their boxer Duke has been limping. Vet visit set for Friday. They work night shifts at the warehouse.",
+   TUE,
+   "They switched to day shifts at the warehouse this week. Their tent is a 3x3 now.",
+   THU]);
+const fDuke = await fact(D, "pets.duke", "Boxer, limping; vet visit set for Friday");
+const fWork = await fact(D, "work.schedule", "Night shifts at the warehouse");
+const fPin = await fact(D, "grow.medium", "Soil");
+await q("update user_facts set pinned = true where id = $1", [fPin]);
+const fExplicit = await fact(D, "name.preferred", "Goes by Mikey", ", true");
+const fSetup = await fact(D, "grow.setup", "2x4 tent");
+const fDup = await fact(D, "other.tent", "Has a 2x4 tent");
+await q("update user_facts set said_at = $2 where user_id = $1", [D, TUE]);
+
+const dreamChanges = (changes) => async ({ user: prompt }) => {
+  dreamPrompt = prompt;
+  return { changes: typeof changes === "function" ? changes(prompt) : changes };
+};
+let dreamPrompt = "";
+const label = (prompt, needle) => (prompt.split("\n").find((l) => l.includes(needle)) || "").split(" ")[0];
+
+{
+  ok((await q("select user_id from users_to_dream()")).some((r) => r.user_id === D), "users_to_dream lists a user with new summaries");
+  const r = await runDream({ userId: D, asOf: NEXT_MON, callModel: dreamChanges((p) => [
+    // stale future tense, fixed against the as-of date
+    { op: "set", key: "pets.duke", value: "Boxer, was limping; had a vet visit planned for Friday", sources: [label(p, "Duke has been limping"), label(p, "pets.duke")] },
+    // contradicted by a later segment
+    { op: "set", key: "work.schedule", value: "Day shifts at the warehouse", sources: [label(p, "day shifts")] },
+    // locked: pinned and explicit
+    { op: "set", key: "grow.medium", value: "Coco coir", sources: [label(p, "day shifts")] },
+    { op: "retire", key: "name.preferred", sources: [label(p, "day shifts")] },
+    // blocked by the exclusion filter
+    { op: "set", key: "other.age", value: "User is 16 years old", sources: [label(p, "day shifts")] },
+    // invented: a number and a name in no cited text
+    { op: "set", key: "pets.duke", value: "Boxer, 7 years old, vet is Dr Patel", sources: [label(p, "Duke has been limping")] },
+    { op: "set", key: "other.car", value: "Drives a red truck", sources: [] },
+    // duplicates merged: keep grow.setup, retire other.tent
+    { op: "set", key: "grow.setup", value: "3x3 tent", sources: [label(p, "3x3 now"), label(p, "grow.setup"), label(p, "other.tent")] },
+    { op: "retire", key: "other.tent", sources: [label(p, "grow.setup")] },
+  ]) });
+  ok(r.status === "done", "the dream pass runs", JSON.stringify(r));
+  ok(dreamPrompt.includes("TODAY: 2026-12-14 (Monday)") && dreamPrompt.includes("2026-12-08 (Tuesday)"),
+    "the model gets the as-of date and each segment's date");
+  ok(/F\d+ \[locked\] grow\.medium/.test(dreamPrompt) && /F\d+ \[locked\] name\.preferred/.test(dreamPrompt), "pinned and explicit facts are shown as locked");
+  const cur = await current(D);
+  const get = (k) => cur.find((f) => f.fact_key === k);
+  const duke = await history(D, "pets.duke");
+  ok(get("pets.duke").value.includes("had a vet visit planned for Friday") && duke.length === 2 && duke[0].superseded_by === duke[1].id,
+    "a stale future-tense fact moves to past tense after its date; the old value stays in history");
+  const work = await history(D, "work.schedule");
+  ok(get("work.schedule").value === "Day shifts at the warehouse" && work[0].value === "Night shifts at the warehouse" && work[0].superseded_at,
+    "a contradicted fact is replaced, history kept");
+  ok(get("grow.medium").id === fPin && get("grow.medium").value === "Soil" && get("name.preferred").id === fExplicit,
+    "pinned and explicit facts are untouched");
+  ok(!cur.some((f) => f.fact_key === "other.age") && (await history(D, "other.age")).length === 0, "a blocked detail is never written");
+  ok(!JSON.stringify(cur).includes("Patel") && !cur.some((f) => f.fact_key === "other.car"), "an invented detail or an unsourced change is never written");
+  ok(get("grow.setup").value === "3x3 tent" && !get("other.tent") && (await history(D, "other.tent"))[0].retired_by_run === r.run_id,
+    "a duplicate is merged: one kept with the merged value, the other retired by this run");
+  ok(["pets.duke", "work.schedule", "grow.setup"].every((k) => get(k).source === "dream" && get(k).dream_run_id === r.run_id),
+    "everything the dream wrote is labelled source=dream with its run id");
+  const run = await one("select * from dream_runs where id = $1", [r.run_id]);
+  ok(run.status === "done" && run.segments_read === 2 && run.facts_set === 3 && run.facts_retired === 1 && run.facts_refused === 5 &&
+     new Date(run.as_of).toISOString() === new Date(NEXT_MON).toISOString(), "dream_runs records the pass", JSON.stringify(run));
+  ok(!(await q("select user_id from users_to_dream()")).some((x) => x.user_id === D), "after its dream, the user isn't listed again");
+  ok((await runDream({ userId: D, callModel: dreamChanges([]) })).status === "empty", "with nothing new, the next pass reads nothing");
+}
+{
+  // SQL holds the line too, whatever JS lets through.
+  ok((await one("select upsert_fact($1, 'grow.medium', 'Coco', p_source => 'dream') as id", [D])).id === null, "upsert_fact refuses a dream write to a pinned fact");
+  ok((await one("select retire_fact($1, 'name.preferred', 'dream') as ok", [D])).ok === false, "retire_fact refuses to retire an explicit fact for the dream");
+  ok((await one("select upsert_fact($1, 'work.schedule', 'Night shifts again', p_source => 'dream', p_said_at => '2026-01-01') as id", [D])).id === null,
+    "upsert_fact won't replace a value with one said earlier");
+}
+{
+  // as-of: a segment said after the as-of date waits.
+  const E = await user("asof@test"); const ET = await thread(E);
+  await q(`insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at, segment_end)
+           values ($1,$2,'Day one: planted Gelato seeds.','routine','plant', now() - interval '2 hours', '2026-12-01T20:00:00Z'),
+                  ($1,$2,'Day three: two Gelato seeds sprouted.','routine','plant', now() - interval '1 hour', '2026-12-03T20:00:00Z')`, [E, ET]);
+  let seen = "";
+  await runDream({ userId: E, asOf: "2026-12-02T09:00:00Z", callModel: async ({ user: p }) => { seen = p; return { changes: [] }; } });
+  ok(seen.includes("Day one") && !seen.includes("Day three"), "a dream as of day 2 reads day 1's segment, not day 3's");
+  await runDream({ userId: E, asOf: "2026-12-04T09:00:00Z", callModel: async ({ user: p }) => { seen = p; return { changes: [] }; } });
+  ok(!seen.includes("Day one") && seen.includes("Day three"), "the next one picks up day 3, and doesn't reread day 1");
+}
+{
+  // backfill: facts from existing summaries, for active users with none
+  const F = await user("backfill@test"); const FT = await thread(F);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at) values ($1,$2,'Their cat Milo knocked over the 2x2 tent.','routine','plant', now() - interval '3 days')", [F, FT]);
+  const res = await quiet(backfillFacts)({ days: 30, callModel: async ({ user: p }) => ({ changes: [
+    { op: "set", key: "pets.milo", value: "Cat who knocked over the 2x2 tent", sources: [label(p, "Milo")] }] }) });
+  const mine = res.find((x) => x.user_id === F);
+  const f = (await current(F))[0];
+  ok(mine?.status === "done" && f?.fact_key === "pets.milo" && f.source === "backfill", "the backfill writes facts from existing summaries, labelled backfill");
+  ok(res.find((x) => x.user_id === D)?.status === "has_facts", "users who already have facts are skipped");
+}
+
+// --- pure checks
+ok(normalizeFactKey("Pets.Big Bud") === "pets.big_bud" && normalizeFactKey("grow.lights") === null, "fact keys: normalized, off-list refused");
+ok(checkFact("location.state", "Colorado").value === "Colorado" && checkFact("location.state", "Denver, Colorado").refused === "location",
+  "location: a state only");
+ok(ungrounded("Took Duke to the vet on Friday", "Duke has a vet visit Friday").length === 0 &&
+   ungrounded("Duke is 7", "Duke limps").join() === "7", "grounding: names and numbers must come from the sources");
+ok(checkChange({ op: "set", key: "pets.rex", value: "A dog", sources: ["S1"] }, new Map(), new Map([["S1", { text: "their dog Duke" }]])).refused === "ungrounded",
+  "grounding: a pet's name in the key must come from the sources");
+
+// --- the scheduled listers hand work to the background functions
+{
+  process.env.URL = "https://site.test";
+  process.env.INTERNAL_TASK_SECRET = "s3cret";
+  const G = await user("sweep@test");
+  const quietT = await thread(G); await msgs(quietT, 6, 45);
+  await q(`insert into session_memories (user_id, thread_id, summary, frame_tag, tab) values ($1,$2,'A chat about a hike.','routine','vibe')`, [G, quietT]);
+  const posts = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { posts.push({ url, init }); return new Response("", { status: 202 }); };
+  try {
+    const sweep = (await import("../../../api/memory-sweep.js")).handler;
+    await quiet(sweep)();
+    const toSeg = posts.filter((p) => p.url === "https://site.test/.netlify/functions/memory-segment-background");
+    const ids = toSeg.flatMap((p) => JSON.parse(p.init.body).thread_ids);
+    ok(ids.includes(quietT) && toSeg.every((p) => p.init.headers["x-internal-secret"] === "s3cret"),
+      "the 15-minute sweep hands due threads to memory-segment-background, with the internal secret");
+    posts.length = 0;
+    const dream = (await import("../../../api/memory-dream.js")).handler;
+    await quiet(dream)();
+    const users = posts.filter((p) => p.url.endsWith("/memory-dream-background")).flatMap((p) => JSON.parse(p.init.body).user_ids);
+    ok(users.includes(G), "the nightly lister hands users with new summaries to memory-dream-background");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  for (const name of ["memory-segment-background", "memory-dream-background"]) {
+    const h = (await import(`../../../api/${name}.js`)).handler;
+    const res = await h({ httpMethod: "POST", headers: { "x-internal-secret": "wrong" }, body: "{}" });
+    ok(res.statusCode === 401, `${name} refuses a call without the internal secret`);
+  }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

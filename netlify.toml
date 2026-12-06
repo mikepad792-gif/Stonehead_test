@@ -13,6 +13,17 @@
   node_bundler = "esbuild"
   included_files = ["data/**"]
 
+# Memory 2.5 (Phase B). Scheduled functions only list work and hand it to the
+# -background functions. They run on schedule for PUBLISHED deploys only; on a
+# branch deploy or Deploy Preview use "Run now" on the Functions page.
+# Segment sweep: every 15 minutes, threads quiet for 30 minutes (lib/segmentMemory.js).
+[functions."memory-sweep"]
+  schedule = "*/15 * * * *"
+
+# Nightly dream pass: 09:23 UTC (1:23am Pacific), users with new summaries (lib/dreamMemory.js).
+[functions."memory-dream"]
+  schedule = "23 9 * * *"
+
 # Home-screen app. sw.js must never be cached by the browser or the CDN, or
 # a fixed worker can take days to reach people.
 [[headers]]

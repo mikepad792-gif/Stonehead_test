@@ -46,6 +46,21 @@ export async function handler(event) {
       return errorResponse(500, "Failed to clear memories");
     }
 
+    // Clearing ALL also clears the facts (v2.5 Phase B), history included.
+    // Facts are read into every chat turn, so leaving them would keep
+    // StoneHead "remembering" after the person wiped their memory. The
+    // memory page with per-fact edit and delete comes later.
+    if (!memory_id) {
+      const { error: factsError } = await supabaseAdmin
+        .from("user_facts")
+        .delete()
+        .eq("user_id", user_id);
+      if (factsError) {
+        console.error("memories/clear facts error:", factsError.message);
+        return errorResponse(500, "Failed to clear memories");
+      }
+    }
+
     return jsonResponse(200, { cleared: true, scope: memory_id ? "one" : "all" });
   } catch (err) {
     console.error("memories/clear error:", err);
