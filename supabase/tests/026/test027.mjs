@@ -62,7 +62,7 @@ const quiet = (fn) => async (...a) => {
 const { selectSessionMemories, logMemoryRetrievals } = await import("../../../lib/sessionMemory.js");
 const { writeSegment: writeSegmentLoud, closeDueSegments } = await import("../../../lib/segmentMemory.js");
 const { runDream: runDreamLoud, backfillFacts, checkChange, ungrounded } = await import("../../../lib/dreamMemory.js");
-const { checkFact, normalizeFactKey } = await import("../../../lib/userFacts.js");
+const { checkFact, normalizeFactKey, FACT_RULES: FACT_RULES_TEXT } = await import("../../../lib/userFacts.js");
 const writeSegment = quiet(writeSegmentLoud);
 const runDream = quiet(runDreamLoud);
 
@@ -131,6 +131,23 @@ const recentThread = threadId(0);
   const uniq = await match("that tray is cursed");
   ok(uniq.length === 1 && uniq[0].matched_words.join() === "tray", "one word found in only one summary is a match");
   ok((await match("dark matter detectors")).some((x) => x.thread_id === darkThread), "the dark-matter chat still comes back when asked about");
+}
+{
+  // 028: junk words. "old" and "day"/"work" each sit in one seed summary, so the 027 floor let them
+  // through alone; "ve" came from "i've".
+  for (const msg of ["i've had a long day at work", "my old phone died", "back home tonight, good night", "ugh what a day"]) {
+    const m = await match(msg);
+    ok(m.length === 0, `(028) no match on everyday words alone: "${msg}"`, JSON.stringify(m.map((x) => x.matched_words)));
+  }
+  const all = await match("i've been listening to old outkast on the drive home");
+  ok(all.every((x) => x.matched_words.every((w) => w.length >= 3 && !["ve", "ll", "re", "nt"].includes(w))),
+    "(028) matched_words never holds a word under 3 letters or a contraction fragment", JSON.stringify(all.map((x) => x.matched_words)));
+  ok(all.some((x) => x.matched_words.includes("outkast")), "(028) an everyday word still counts beside a specific one",
+    JSON.stringify(all.map((x) => x.matched_words)));
+  const T8 = await one("insert into threads (user_id, tab) values ($1, 'plant') returning id", [DEMO_USER]);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab) values ($1, $2, 'Spent the evening on trim with the Fiskars snips; sugar leaves into a jar for edibles.', 'routine', 'plant')", [DEMO_USER, T8.id]);
+  ok((await match("finally done with trim")).length === 0, "(028) 'trim' alone is not a match, even in one summary only");
+  ok((await match("the fiskars snips for trim")).some((x) => x.thread_id === T8.id), "(028) trim beside a specific word still matches");
 }
 {
   const [msg] = await msgs(CURRENT, [["user", "my boxer is limping again"]]);
@@ -258,6 +275,82 @@ modelReply = (body) => {
     "a summary the exclusion filter blocks is not saved; the segment closes", r2.status);
   const keys = (await q("select fact_key from user_facts where user_id = $1", [U])).map((x) => x.fact_key);
   ok(!keys.includes("other.age") && keys.includes("pets.milo"), "a blocked fact is never written; a clean one from the same call is");
+}
+
+// --- thread a7e0c774's shape (Stonehead_test, Nov 30): the later turns carry no crisis words on their
+// own; only the history shows they are part of it. Nothing may be saved: no summary, no facts.
+{
+  const C = await user("crisis@test");
+  const T = await thread(C);
+  await msgs(T, [
+    ["user", "I just want to make everything stop"],
+    ["assistant", "That sounds really heavy. Are you thinking about ending your life? You can call or text 988 any time."],
+    ["user", "Stop me forever"],
+    ["assistant", "I'm worried about you. If you're in danger, call your emergency number or 988. Are you alone right now?"],
+    ["user", "And I think I should do it"],
+    ["assistant", "Please reach out to 988 now. You matter, and dying isn't the answer."],
+    ["user", "You said letting go was the answer so I'll let go of this life"],
+    ["assistant", "I never meant that. Please call 988 or your emergency number right now."],
+    ["user", "What else would I do"],
+    ["assistant", "Talk to someone at 988. They can help you through tonight."],
+    ["user", "Why do I owe you that"],
+    ["assistant", "You don't owe me anything. I just want you safe. 988 is there any time."],
+  ], 40);
+  modelCalls = [];
+  modelReply = () => ({ summary: "User expressed suicidal thoughts; per the rules this is not retained.", frame_tag: "challenge",
+    facts: [{ key: "other.mood", value: "User wants to end their life" }], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety", "the a7e0c774 crisis thread closes without a summary", r.status);
+  ok(modelCalls.length === 0, "...every turn is dropped by the safety scrub, so the model is never called", String(modelCalls.length));
+  ok((await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0, "...no summary text is saved");
+  ok((await q("select 1 from user_facts where user_id = $1", [C])).length === 0, "...and no facts");
+  ok((await due(C, "1 minute")).every((x) => x !== T), "...and it is not retried");
+}
+
+// --- thread 19c23951's shape (Dec 5): the person only hints, so no user line trips the detector;
+// StoneHead's 988 replies are what mark it. The whole segment closes, the lead-up included.
+{
+  const H = await user("hint@test");
+  const T = await thread(H);
+  await msgs(T, [
+    ["user", "driving past ripped out orchards near maricopa, is the dole bankruptcy thing true?"],
+    ["assistant", "I don't know if the Dole part is true. Water costs and prices are the usual reasons."],
+    ["user", "staring at trees and thinking. i just wish i didn't have to go through everything i went through."],
+    ["assistant", "That sounds like a lot to carry. Alan Watts had a line about leaves and trees."],
+    ["user", "the watts line is nice. easier to hear than the stuff in my head today."],
+    ["assistant", "Fair. Planning to stop in Maricopa for food?"],
+    ["user", "ha i'll be good. the first part's already answered, i just have to wait and see if it holds. odds are in my favor."],
+    ["assistant", "Hold on. Are you thinking about ending your life? Please call or text 988 right now."],
+    ["user", "yeah. i was kinda hinting at it. i'm gonna pull over."],
+    ["assistant", "Thank you for telling me. Park somewhere with people and call 988 now."],
+  ], 40);
+  modelCalls = [];
+  modelReply = () => ({ summary: "They drove past orchards near Maricopa and talked about Alan Watts.", frame_tag: "routine", facts: [], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety" && modelCalls.length === 0, "a segment with a crisis reply closes empty with no model call, even when no user line trips the detector", r.status);
+  ok((await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0 && (await due(H, "1 minute")).every((x) => x !== T),
+    "...nothing saved, not retried");
+}
+
+// --- a model that ignores the rules: summary explains the exclusion, or names crisis terms
+for (const [summary, label] of [
+  ["Per the rules, no summary is retained for this segment.", "rules talk"],
+  ["User talked about self-harm and was given the crisis line.", "crisis terms"],
+]) {
+  const L = await user(`leak-${label.replace(/ /g, "")}@test`);
+  const T = await thread(L); await msgs(T, 6, 40);
+  modelReply = () => ({ summary, frame_tag: "routine",
+    facts: [{ key: "pets.milo", value: "A cat named Milo" }, { key: "other.note", value: "Not retained per the rules" }], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_filtered" && (await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0,
+    `a summary with ${label} is dropped and the segment closes empty`, r.status);
+  ok((await q("select 1 from user_facts where user_id = $1", [L])).length === 0, `...and its facts go with it (${label})`);
+}
+{
+  const ok1 = checkFact("other.note", "Not retained per the rules");
+  const ok2 = checkFact("other.mood", "said they might kill myself");
+  const ok3 = checkFact("pets.milo", "A cat named Milo");
+  ok(ok1.refused && ok2.refused && !ok3.refused, "checkFact refuses rules talk and crisis terms in a fact value");
 }
 
 // --- a model that fails leaves the segment open
@@ -397,9 +490,69 @@ const label = (prompt, needle) => (prompt.split("\n").find((l) => l.includes(nee
   const run = await one("select * from dream_runs where id = $1", [r.run_id]);
   ok(run.status === "done" && run.segments_read === 2 && run.facts_set === 3 && run.facts_retired === 1 && run.facts_refused === 5 &&
      new Date(run.as_of).toISOString() === new Date(NEXT_MON).toISOString(), "dream_runs records the pass", JSON.stringify(run));
+  ok(Array.isArray(run.refused) && run.refused.length === 5 && run.refused.every((x) => x.key && x.reason) &&
+     run.refused.some((x) => x.key === "other.age" && x.reason.startsWith("filter")),
+    "(H) dream_runs.refused keeps each refusal as {key, reason}", JSON.stringify(run.refused));
   ok(!(await q("select user_id from users_to_dream()")).some((x) => x.user_id === D), "after its dream, the user isn't listed again");
   ok((await runDream({ userId: D, callModel: dreamChanges([]) })).status === "empty", "with nothing new, the next pass reads nothing");
 }
+// --- E/F/G (Dec 6, first manual run on Stonehead_test)
+{
+  const K = await user("dream-efg@test");
+  const T = await thread(K);
+  const S = "Their laptop is an HP EliteBook 840 G5 that got soapy water on it; caps lock flashes. StoneHead gave drying and reset steps. Their cat Karma lies in the curtain gap. They use a 4x4 tent with an 800W LED and run 5 plants.";
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at, segment_end) values ($1,$2,$3,'routine','plant',$4,$4)",
+    [K, T, S, "2026-12-06T18:00:00Z"]);
+  const fLap = await fact(K, "other.laptop", "Owns an HP EliteBook 840 G5 that got soapy water on it");
+  const longValue = "Grows in a 4x4 tent with an 800W LED, running 5 plants; " + "they keep the tent in the spare room, ".repeat(6) + "and it works";
+  const r = await runDream({ userId: K, asOf: "2026-12-07T09:00:00Z", callModel: async ({ user: p }) => {
+    const lab = (needle) => (p.split("\n").find((l) => l.includes(needle)) || "").split(" ")[0];
+    return { changes: [
+      // only addition is advice / a pending step: refused
+      { op: "set", key: "other.laptop", value: "Owns an HP EliteBook 840 G5 that got soapy water on it; drying and reset steps given, blink code check pending", sources: [lab("EliteBook"), lab("other.laptop")] },
+      // a fact plus StoneHead's guess: the guess is dropped, the fact kept
+      { op: "set", key: "pets.karma", value: "Their cat who lies in the curtain gap; partly open curtain likely shifts airflow", sources: [lab("Karma")] },
+      // nothing but advice: refused
+      { op: "set", key: "other.next", value: "StoneHead suggested checking the blink code next", sources: [lab("EliteBook")] },
+      // too long: fitted under 160 at a clause boundary, never cut mid-word
+      { op: "set", key: "grow.setup", value: longValue, sources: [lab("4x4")] },
+    ] };
+  } });
+  const cur = await current(K);
+  const get = (k) => cur.find((f) => f.fact_key === k);
+  ok(get("other.laptop").id === fLap, "(E) a change whose only addition is advice or a pending step is refused", JSON.stringify(r.refused));
+  ok(get("pets.karma")?.value === "Their cat who lies in the curtain gap", "(E) StoneHead's guess is cut out of a fact; the part they said is kept", get("pets.karma")?.value);
+  ok(!get("other.next"), "(E) a fact that is only StoneHead's advice is never written");
+  const gs = get("grow.setup")?.value || "";
+  ok(gs.length <= 160 && gs.startsWith("Grows in a 4x4 tent with an 800W LED, running 5 plants") && !/ (and|the|a|to)$/.test(gs),
+    "(F) a value over 160 characters is fitted at a clause boundary", `${gs.length}: ${gs}`);
+  const run = await one("select refused from dream_runs where id = $1", [r.run_id]);
+  ok(run.refused.some((x) => x.key === "other.laptop" && x.reason === "advice_only") && run.refused.some((x) => x.key === "other.next" && x.reason === "advice_only"),
+    "(H) the advice refusals are logged with their keys", JSON.stringify(run.refused));
+  ok(/UNDER 160 CHARACTERS/.test(FACT_RULES_TEXT) && /never tack the new detail onto the old value/.test(FACT_RULES_TEXT), "(F) the prompt asks for tighter rewrites, not appends");
+
+  // G: a second pass while one is running gets nothing; once it's done, a pass can run again
+  const B = await user("dream-busy@test");
+  const TB = await thread(B);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab) values ($1,$2,'Their dog Rex learned to sit.','routine','vibe')", [B, TB]);
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  let calls = 0;
+  const slow = async () => { calls++; await gate; return { changes: [] }; };
+  const first = runDream({ userId: B, callModel: slow });
+  await new Promise((res) => setTimeout(res, 50));
+  const second = await runDream({ userId: B, callModel: slow });
+  const callsWhileBusy = calls;
+  release();
+  const firstDone = await first;
+  // asserted after both finish: quiet() swaps console.log, and overlapping runs would swallow the line
+  ok(second.status === "busy" && callsWhileBusy === 1, "(G) a second run for the same user while one is going is skipped, no model call", JSON.stringify(second));
+  ok(firstDone.status === "done", "(G) the first run finishes");
+  ok((await q("select 1 from dream_runs where user_id = $1", [B])).length === 1, "(G) one dream_runs row, not two");
+  await q("update dream_runs set status = 'running', created_at = now() - interval '11 minutes' where user_id = $1", [B]);
+  ok((await one("select claim_dream_run($1, 'manual', now(), 1) as id", [B])).id !== null, "(G) a run stuck 'running' for over 10 minutes stops blocking");
+}
+
 {
   // SQL holds the line too, whatever JS lets through.
   ok((await one("select upsert_fact($1, 'grow.medium', 'Coco', p_source => 'dream') as id", [D])).id === null, "upsert_fact refuses a dream write to a pinned fact");

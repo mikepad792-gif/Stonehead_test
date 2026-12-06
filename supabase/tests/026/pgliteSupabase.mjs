@@ -5,7 +5,9 @@
 const SETOF = new Set(["open_segment", "threads_to_summarize", "match_memories", "users_to_dream"]);
 
 function lit(v) {
-  // Arrays go in as Postgres array literals, objects as JSON.
+  // Arrays of scalars go in as Postgres array literals; arrays of objects (jsonb, as
+  // supabase-js sends them) and objects as JSON.
+  if (Array.isArray(v) && v.some((x) => x && typeof x === "object")) return JSON.stringify(v);
   if (Array.isArray(v)) {
     return "{" + v.map((x) => (x === null ? "NULL" : '"' + String(x).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"')).join(",") + "}";
   }
