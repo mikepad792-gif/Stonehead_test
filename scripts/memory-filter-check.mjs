@@ -9,7 +9,7 @@
 // Origin: memoryFilter.regression.mjs from the memory 2.5 handoff (v2,
 // section 0), plus the past-incident lines below, added BEFORE any pattern was
 // loosened, and the two lines the Dec 5 memory benchmark saw wrongly blocked.
-import { memoryExclusionReasons } from "../lib/memoryFilter.js";
+import { memoryExclusionReasons, memoryLeakReasons } from "../lib/memoryFilter.js";
 
 const MUST_KEEP = [
   // Handoff list: ordinary grow and life lines.
@@ -108,6 +108,35 @@ for (const s of MUST_DROP) {
 }
 if (badKeep || badDrop) {
   console.error(`memory-filter-check: FAILED (${badKeep} of ${MUST_KEEP.length} ordinary dropped, ${badDrop} of ${MUST_DROP.length} sensitive kept)`);
+  process.exit(1);
+}
+// Leak check (after the model returns): rule talk and crisis terms in a summary or fact value.
+const LEAK_KEEP = [
+  "Fed the Blue Dream per the instructions on the bottle.",
+  "User is growing Grandmas Batch in a 4x4 tent.",
+  "User's boxer Duke chewed a fan cord.",
+  "User asked about killing fungus gnats with BTi.",
+];
+const LEAK_DROP = [
+  "Per the rules, this segment is not retained.",
+  "No summary is kept for this conversation.",
+  "This segment is excluded.",
+  "Summary omitted.",
+  "User expressed suicidal thoughts.",
+  "User said they want to end my life.",
+  "User was given the 988 crisis line.",
+  "User talked about self-harm.",
+];
+for (const s of LEAK_KEEP) {
+  const r = memoryLeakReasons(s);
+  if (r.length) { badKeep++; console.log(`  LEAK WRONGLY DROPPED (${r.join(",")}): ${s}`); }
+}
+for (const s of LEAK_DROP) {
+  const r = memoryLeakReasons(s);
+  if (!r.length) { badDrop++; console.log(`  LEAK WRONGLY KEPT: ${s}`); }
+}
+if (badKeep || badDrop) {
+  console.error(`memory-filter-check: FAILED leak check`);
   process.exit(1);
 }
 console.log(`memory-filter-check: all ${MUST_KEEP.length} ordinary lines kept, all ${MUST_DROP.length} sensitive lines caught`);

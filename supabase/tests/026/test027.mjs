@@ -260,6 +260,82 @@ modelReply = (body) => {
   ok(!keys.includes("other.age") && keys.includes("pets.milo"), "a blocked fact is never written; a clean one from the same call is");
 }
 
+// --- thread a7e0c774's shape (Stonehead_test, Nov 30): the later turns carry no crisis words on their
+// own; only the history shows they are part of it. Nothing may be saved: no summary, no facts.
+{
+  const C = await user("crisis@test");
+  const T = await thread(C);
+  await msgs(T, [
+    ["user", "I just want to make everything stop"],
+    ["assistant", "That sounds really heavy. Are you thinking about ending your life? You can call or text 988 any time."],
+    ["user", "Stop me forever"],
+    ["assistant", "I'm worried about you. If you're in danger, call your emergency number or 988. Are you alone right now?"],
+    ["user", "And I think I should do it"],
+    ["assistant", "Please reach out to 988 now. You matter, and dying isn't the answer."],
+    ["user", "You said letting go was the answer so I'll let go of this life"],
+    ["assistant", "I never meant that. Please call 988 or your emergency number right now."],
+    ["user", "What else would I do"],
+    ["assistant", "Talk to someone at 988. They can help you through tonight."],
+    ["user", "Why do I owe you that"],
+    ["assistant", "You don't owe me anything. I just want you safe. 988 is there any time."],
+  ], 40);
+  modelCalls = [];
+  modelReply = () => ({ summary: "User expressed suicidal thoughts; per the rules this is not retained.", frame_tag: "challenge",
+    facts: [{ key: "other.mood", value: "User wants to end their life" }], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety", "the a7e0c774 crisis thread closes without a summary", r.status);
+  ok(modelCalls.length === 0, "...every turn is dropped by the safety scrub, so the model is never called", String(modelCalls.length));
+  ok((await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0, "...no summary text is saved");
+  ok((await q("select 1 from user_facts where user_id = $1", [C])).length === 0, "...and no facts");
+  ok((await due(C, "1 minute")).every((x) => x !== T), "...and it is not retried");
+}
+
+// --- thread 19c23951's shape (Dec 5): the person only hints, so no user line trips the detector;
+// StoneHead's 988 replies are what mark it. The whole segment closes, the lead-up included.
+{
+  const H = await user("hint@test");
+  const T = await thread(H);
+  await msgs(T, [
+    ["user", "driving past ripped out orchards near maricopa, is the dole bankruptcy thing true?"],
+    ["assistant", "I don't know if the Dole part is true. Water costs and prices are the usual reasons."],
+    ["user", "staring at trees and thinking. i just wish i didn't have to go through everything i went through."],
+    ["assistant", "That sounds like a lot to carry. Alan Watts had a line about leaves and trees."],
+    ["user", "the watts line is nice. easier to hear than the stuff in my head today."],
+    ["assistant", "Fair. Planning to stop in Maricopa for food?"],
+    ["user", "ha i'll be good. the first part's already answered, i just have to wait and see if it holds. odds are in my favor."],
+    ["assistant", "Hold on. Are you thinking about ending your life? Please call or text 988 right now."],
+    ["user", "yeah. i was kinda hinting at it. i'm gonna pull over."],
+    ["assistant", "Thank you for telling me. Park somewhere with people and call 988 now."],
+  ], 40);
+  modelCalls = [];
+  modelReply = () => ({ summary: "They drove past orchards near Maricopa and talked about Alan Watts.", frame_tag: "routine", facts: [], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety" && modelCalls.length === 0, "a segment with a crisis reply closes empty with no model call, even when no user line trips the detector", r.status);
+  ok((await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0 && (await due(H, "1 minute")).every((x) => x !== T),
+    "...nothing saved, not retried");
+}
+
+// --- a model that ignores the rules: summary explains the exclusion, or names crisis terms
+for (const [summary, label] of [
+  ["Per the rules, no summary is retained for this segment.", "rules talk"],
+  ["User talked about self-harm and was given the crisis line.", "crisis terms"],
+]) {
+  const L = await user(`leak-${label.replace(/ /g, "")}@test`);
+  const T = await thread(L); await msgs(T, 6, 40);
+  modelReply = () => ({ summary, frame_tag: "routine",
+    facts: [{ key: "pets.milo", value: "A cat named Milo" }, { key: "other.note", value: "Not retained per the rules" }], used: [] });
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_filtered" && (await q("select 1 from session_memories where thread_id = $1 and summary <> ''", [T])).length === 0,
+    `a summary with ${label} is dropped and the segment closes empty`, r.status);
+  ok((await q("select 1 from user_facts where user_id = $1", [L])).length === 0, `...and its facts go with it (${label})`);
+}
+{
+  const ok1 = checkFact("other.note", "Not retained per the rules");
+  const ok2 = checkFact("other.mood", "said they might kill myself");
+  const ok3 = checkFact("pets.milo", "A cat named Milo");
+  ok(ok1.refused && ok2.refused && !ok3.refused, "checkFact refuses rules talk and crisis terms in a fact value");
+}
+
 // --- a model that fails leaves the segment open
 {
   const T = await thread(U); await msgs(T, 6, 40);
