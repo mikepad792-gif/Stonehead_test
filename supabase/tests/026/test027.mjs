@@ -9,6 +9,7 @@
 //         with history kept; only used memories get fresher
 // Part 3  the dream pass: time fixed, contradictions replaced, locked facts untouched, blocked or
 //         invented details never written, duplicates merged, as-of and cursor
+// I/J/K   dates, never relative time; hard events once; summaries are what they said
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -491,7 +492,7 @@ const label = (prompt, needle) => (prompt.split("\n").find((l) => l.includes(nee
   ok(run.status === "done" && run.segments_read === 2 && run.facts_set === 3 && run.facts_retired === 1 && run.facts_refused === 5 &&
      new Date(run.as_of).toISOString() === new Date(NEXT_MON).toISOString(), "dream_runs records the pass", JSON.stringify(run));
   ok(Array.isArray(run.refused) && run.refused.length === 5 && run.refused.every((x) => x.key && x.reason) &&
-     run.refused.some((x) => x.key === "other.age" && x.reason.startsWith("filter")),
+     run.refused.some((x) => x.key === "other.age" && x.reason.startsWith("filter") && !("value" in x)),
     "(H) dream_runs.refused keeps each refusal as {key, reason}", JSON.stringify(run.refused));
   ok(!(await q("select user_id from users_to_dream()")).some((x) => x.user_id === D), "after its dream, the user isn't listed again");
   ok((await runDream({ userId: D, callModel: dreamChanges([]) })).status === "empty", "with nothing new, the next pass reads nothing");
@@ -582,6 +583,99 @@ const label = (prompt, needle) => (prompt.split("\n").find((l) => l.includes(nee
   const f = (await current(F))[0];
   ok(mine?.status === "done" && f?.fact_key === "pets.milo" && f.source === "backfill", "the backfill writes facts from existing summaries, labelled backfill");
   ok(res.find((x) => x.user_id === D)?.status === "has_facts", "users who already have facts are skipped");
+}
+
+// --- I/J/K (Dec 6, after the Tyson test)
+{
+  const { absoluteTime, localDay, fmtDay, selectFacts, formatFactsBlock, hasRelativeTime } = await import("../../../lib/userFacts.js");
+  const { refusal } = await import("../../../lib/dreamMemory.js");
+  const { CHARACTER_CORE } = await import("../../../prompts/character.js");
+  const REF = "2026-12-06T18:30:00Z"; // a Sunday afternoon, Pacific
+  const conv = (v) => absoluteTime(v, REF);
+  ok(conv("Tyson, their boxer, died this morning") === "Tyson, their boxer, died Dec 6, 2026" &&
+     conv("moving to a 4x4 next month") === "moving to a 4x4 around Jan 2027" &&
+     conv("vet visit yesterday") === "vet visit Dec 5, 2026" && conv("harvest in two weeks") === "harvest around Dec 20, 2026" &&
+     conv("got the tent 3 weeks ago") === "got the tent around Nov 15, 2026" && conv("since last month") === "since Nov 2026" &&
+     conv("moved here last year") === "moved here in 2025" && conv("harvested last Friday") === "harvested Dec 4, 2026",
+    "(I) relative time becomes a date, from when it was said");
+  ok(conv("smokes in the morning before work") === "smokes in the morning before work" && conv("late night sessions") === "late night sessions",
+    "(I) habits that only sound like time are left alone");
+  ok(fmtDay(localDay("2026-12-07T05:00:00Z")) === "Dec 6, 2026", "(I) the day is the Pacific calendar day (9pm Pacific is still Dec 6)");
+  ok(checkFact("pets.tyson", "Tyson, their boxer, died this morning").refused === "relative_time" &&
+     checkFact("pets.tyson", "Tyson, their boxer, died this morning", { refDate: REF }).value === "Tyson, their boxer, died Dec 6, 2026",
+    "(I) checkFact converts with a refDate, and refuses relative time it can't date");
+
+  // The segment writer: the prompt carries the segment's end date; fact and summary come back dated.
+  const Y = await user("tyson@test");
+  const TY = await thread(Y);
+  const tyMsgs = await msgs(TY, [["user", "my boxer Tyson died this morning"], ["assistant", "oh man, I'm so sorry. try to be easy on yourself today"],
+    ["user", "thanks. gonna move my grow to a 4x4 next month"], ["assistant", "that's a good upgrade"]], 31);
+  const endDay = fmtDay(localDay((await one("select created_at from messages where id = $1", [tyMsgs[3]])).created_at));
+  modelReply = () => ({
+    summary: "Their boxer Tyson died this morning and they were hurting. They plan to move the grow to a 4x4 next month.",
+    frame_tag: "challenge",
+    facts: [{ key: "pets.tyson", value: "Tyson, their boxer, died this morning" }, { key: "grow.setup", value: "Moving to a 4x4 tent next month" }],
+    used: [],
+  });
+  modelCalls = [];
+  ok((await writeSegment({ threadId: TY })).status === "saved", "(I) the Tyson segment is saved");
+  const sys = modelCalls[0].messages[0].content;
+  const prompt = modelCalls[0].messages[1].content;
+  ok(prompt.startsWith(`SEGMENT ENDED: `) && prompt.split("\n")[0].includes(endDay), "(I) the segment prompt carries the segment's end date", prompt.split("\n")[0]);
+  ok(/Never relative time/.test(sys) && /Never relative time/.test(FACT_RULES_TEXT), "(I) the prompts ask for dates, not relative time");
+  const yFacts = await current(Y);
+  const tyson = yFacts.find((f) => f.fact_key === "pets.tyson")?.value || "";
+  const setup = yFacts.find((f) => f.fact_key === "grow.setup")?.value || "";
+  ok(tyson === `Tyson, their boxer, died ${endDay}` && !hasRelativeTime(setup) && /around [A-Z][a-z]{2} \d{4}$/.test(setup),
+    "(I) segment facts are saved with dates", `${tyson} | ${setup}`);
+  const ySum = (await one("select summary from session_memories where thread_id = $1", [TY])).summary;
+  ok(!hasRelativeTime(ySum) && ySum.includes(endDay), "(I) the summary is saved with dates too", ySum);
+
+  // K: summaries are what they said and did; StoneHead's lines stay out unless they agreed.
+  ok(/The summary is what THEY said and did/.test(sys) && /Never put his words in their mouth/.test(sys) && /unless they agreed to one or acted on it/.test(sys),
+    "(K) the segment prompt keeps StoneHead's suggestions out of the summary unless they agreed");
+
+  // The dream: a date worked out from a cited segment is not ungrounded; stale relative facts get dated.
+  const Z = await user("tyson-dream@test");
+  const TZ = await thread(Z);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at, segment_end) values ($1,$2,$3,'challenge','vibe',$4,$4)",
+    [Z, TZ, "Their boxer Tyson died this morning. They want to move the grow to a 4x4 next month.", "2026-12-06T18:00:00Z"]);
+  await fact(Z, "pets.tyson", "Tyson, their boxer, died this morning", ", p_said_at => '2026-12-06T18:00:00Z'");
+  await fact(Z, "other.move", "Moving the grow to a bigger tent next month", ", p_said_at => '2026-12-06T18:00:00Z'");
+  const r = await runDream({ userId: Z, asOf: "2026-12-08T09:00:00Z", callModel: async ({ user: p }) => {
+    const lab = (needle) => (p.split("\n").find((l) => l.includes(needle)) || "").split(" ")[0];
+    return { changes: [
+      { op: "set", key: "pets.tyson", value: "Tyson, their boxer, died Dec 6, 2026", sources: [lab("Tyson died"), lab("pets.tyson")] },
+      { op: "set", key: "other.vet", value: "Took Tyson to the vet Nov 2, 2026", sources: [lab("Tyson died")] },
+      { op: "set", key: "grow.plants", value: "Runs 9 plants", sources: [lab("Tyson died")] },
+    ] };
+  } });
+  const zc = await current(Z);
+  const zget = (k) => zc.find((f) => f.fact_key === k)?.value;
+  ok(zget("pets.tyson") === "Tyson, their boxer, died Dec 6, 2026", "(I) the dream's tense fix, dated from the cited segment, is not refused as ungrounded", JSON.stringify(r.refused));
+  ok(!zget("other.vet"), "(I) a date with nothing to work it out from is still refused");
+  ok(zget("other.move") === "Moving the grow to a bigger tent around Jan 2027", "(I) a stale relative fact the model left alone is dated from when it was said", zget("other.move"));
+  const zrun = await one("select refused from dream_runs where id = $1", [r.run_id]);
+  ok(zrun.refused.some((x) => x.key === "other.vet" && x.reason === "ungrounded" && x.value === "Took Tyson to the vet Nov 2, 2026") &&
+     zrun.refused.some((x) => x.key === "grow.plants" && x.value === "Runs 9 plants"),
+    "(I) refusals log the proposed value", JSON.stringify(zrun.refused));
+  ok(refusal("other.x", "filter:crisis", "something sensitive").value === undefined && refusal("location.state", "location", "12 Elm St").value === undefined &&
+     refusal("k", "ungrounded", "x".repeat(300)).value.length === 161,
+    "(I) ...but not for filter or location refusals, and capped");
+
+  // On read: rows saved before this change read as dates.
+  const old = selectFacts([{ id: 1, fact_key: "pets.tyson", value: "Tyson, their boxer, died this morning", said_at: "2026-12-06T18:00:00Z" }]);
+  ok(old[0].value === "Tyson, their boxer, died Dec 6, 2026", "(I) an old fact holding relative time reads as a date in chat");
+  const block = formatFactsBlock(old, { now: new Date("2026-12-09T20:00:00Z") });
+  ok(block.includes("Today is Dec 9, 2026."), "(J) the facts block says today's date, so 'died Dec 6' isn't 'this morning'");
+  const { formatSessionMemoryBlock } = await import("../../../lib/sessionMemory.js");
+  const smb = formatSessionMemoryBlock([{ summary: "Their boxer Tyson died this morning.", created_at: "2026-12-06T18:00:00Z", frame_tag: "challenge", tab: "vibe" }]);
+  ok(smb.includes("died Dec 6, 2026") && !smb.includes("this morning"), "(I) an old summary holding relative time reads as a date in chat", smb);
+
+  // J: hard events, once, near the time, then only if they bring it up.
+  ok(/Hard stuff is different/.test(CHARACTER_CORE) && /once, like a friend would/.test(CHARACTER_CORE) &&
+     /After that it's theirs to bring up/.test(CHARACTER_CORE) && /Check it against today's date/.test(CHARACTER_CORE),
+    "(J) the memory rules: a hard event is acknowledged once, near the time, then left to them");
 }
 
 // --- pure checks
