@@ -133,6 +133,23 @@ const recentThread = threadId(0);
   ok((await match("dark matter detectors")).some((x) => x.thread_id === darkThread), "the dark-matter chat still comes back when asked about");
 }
 {
+  // 028: junk words. "old" and "day"/"work" each sit in one seed summary, so the 027 floor let them
+  // through alone; "ve" came from "i've".
+  for (const msg of ["i've had a long day at work", "my old phone died", "back home tonight, good night", "ugh what a day"]) {
+    const m = await match(msg);
+    ok(m.length === 0, `(028) no match on everyday words alone: "${msg}"`, JSON.stringify(m.map((x) => x.matched_words)));
+  }
+  const all = await match("i've been listening to old outkast on the drive home");
+  ok(all.every((x) => x.matched_words.every((w) => w.length >= 3 && !["ve", "ll", "re", "nt"].includes(w))),
+    "(028) matched_words never holds a word under 3 letters or a contraction fragment", JSON.stringify(all.map((x) => x.matched_words)));
+  ok(all.some((x) => x.matched_words.includes("outkast")), "(028) an everyday word still counts beside a specific one",
+    JSON.stringify(all.map((x) => x.matched_words)));
+  const T8 = await one("insert into threads (user_id, tab) values ($1, 'plant') returning id", [DEMO_USER]);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab) values ($1, $2, 'Spent the evening on trim with the Fiskars snips; sugar leaves into a jar for edibles.', 'routine', 'plant')", [DEMO_USER, T8.id]);
+  ok((await match("finally done with trim")).length === 0, "(028) 'trim' alone is not a match, even in one summary only");
+  ok((await match("the fiskars snips for trim")).some((x) => x.thread_id === T8.id), "(028) trim beside a specific word still matches");
+}
+{
   const [msg] = await msgs(CURRENT, [["user", "my boxer is limping again"]]);
   const m = await match("my boxer is limping again");
   await logMemoryRetrievals({ userId: DEMO_USER, threadId: CURRENT, turnMsgId: msg,
