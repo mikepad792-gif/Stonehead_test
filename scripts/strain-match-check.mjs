@@ -346,14 +346,19 @@ const RENAMED = [
 // swapping s for z is a naming convention here, not a typo. Zour Apple,
 // Zweet Tooth, Runtz, and 138 names in all carry a z.
 {
-  const { suggestStrainCorrection, closestStrainName } = await import("../lib/strainSearch.js");
+  const { suggestStrainCorrection, closestStrainName, resolveStrainName } = await import("../lib/strainSearch.js");
 
+  // Since Dec 6 "skittles" is an alias (data/strain-aliases.json): it resolves
+  // straight to Zkittlez, so there is nothing to correct.
+  for (const typed of ["skittles", "skittlez"]) {
+    assert.equal(resolveStrainName(typed)?.strain_name, "Zkittlez", `Z0: "${typed}" resolves to Zkittlez through the alias`);
+    assert.equal(suggestStrainCorrection(typed, { intent: true }), null, `Z0: "${typed}" is an alias, not a misspelling`);
+  }
   for (const [typed, want] of [
-    ["skittles", "Zkittlez"],
-    ["skittlez", "Zkittlez"],
     ["zour apple", "Sour-Apple"],
   ]) {
-    const hit = suggestStrainCorrection(typed);
+    // /strain inputs are strain questions by construction: intent is given.
+    const hit = suggestStrainCorrection(typed, { intent: true });
     assert(hit, `Z1: "${typed}" must resolve to a correction, got none`);
     assert.equal(hit.suggestion, want, `Z2: "${typed}" should suggest ${want}, got ${hit.suggestion}`);
   }
@@ -361,7 +366,7 @@ const RENAMED = [
   // A correctly-typed name is still never "corrected" into something else.
   for (const typed of ["zkittlez", "blue dream", "sour diesel", "gelato", "runtz"]) {
     assert.equal(
-      suggestStrainCorrection(typed),
+      suggestStrainCorrection(typed, { intent: true }),
       null,
       `Z3: "${typed}" is already a real name and must not be corrected`
     );
@@ -391,9 +396,101 @@ const RENAMED = [
   assert.equal(closestStrainName("qqzzxx"), null, "Z5: nonsense must still match nothing");
 }
 
+// ── G: strain intent (Dec 6, testitall) ─────────────────────────────
+// Ordinary messages pulled strain cards nobody asked for, and the model then
+// talked about them as if the person had named them. A whole name can match
+// anywhere; anything looser needs the message to be about a strain.
+let gChecks = 0;
+{
+  const { searchStrains, suggestStrainCorrection, resolveStrainName, resolveExactName, formatStrainContext } =
+    await import("../lib/strainSearch.js");
+  const names = (m) => searchStrains(m).map((s) => s.strain_name);
+
+  for (const [id, msg] of [
+    ["G01", "hey, just got back from work. long day on the forklift"],   // was Kong, Hong-Kong
+    ["G02", "i've got a carbon filter but i think it's undersized"],     // was Think-Different
+    ["G03", "humidity has been sitting around 60% during lights on"],    // was Thai-Lights, Blue-Lights, ...
+    ["G04", "my grandma used to make cookies"],                          // was Grandmas-Sugar-Cookies, Wookies
+    ["G05", "i had a dream last night"],                                 // was three Dream strains
+    ["G06", "my next run is going to be all blue"],                      // was Blues
+    ["G07", "i'm naming the mother plant Grandma Stone"],                // was Mother-Of-Berries, Robert-Plant, ...
+    ["G08", "random question, do you think trimming wet or dry is better?"], // was Or (a strain named "Or")
+    ["G09", "long day on the forklift"],
+    ["G10", "i think it's undersized"],
+    ["G11", "humidity during lights on"],
+  ]) {
+    gChecks++;
+    assert.deepEqual(names(msg), [], `${id}: "${msg}" must match no strain, got ${JSON.stringify(names(msg))}`);
+    gChecks++;
+    assert.equal(suggestStrainCorrection(msg), null, `${id}: "${msg}" must not suggest a spelling fix`);
+  }
+
+  for (const [id, msg, want] of [
+    ["G20", "have you tried Fruity Loops", "Fruit-Loops"],   // alias (Mike: didn't resolve on live)
+    ["G21", "is Grandmas Batch good", "Grandmas-Batch"],
+    ["G22", "growing blue dream", "Blue-Dream"],
+    ["G23", "have you heard of skittles", "Zkittlez"],       // intent-only alias
+    ["G24", "is skittles any good", "Zkittlez"],
+    ["G25", "fruity loops", "Fruit-Loops"],                  // an alias counts as the full name, intent or not
+    ["G26", "have you tried Grandma's Batch", "Grandmas-Batch"],
+    ["G27", "how's Or as a strain", "Or"],                   // a common-word single name, with intent
+    ["G28", "hawaiian thunder fuck", "Hawaiian-Thunder-Fuck"], // the longer exact name leads
+  ]) {
+    gChecks++;
+    const got = names(msg);
+    assert.equal(got[0], want, `${id}: "${msg}" should lead with ${want}, got ${JSON.stringify(got)}`);
+  }
+
+  // skittles the candy is not a strain question.
+  gChecks++;
+  assert.deepEqual(names("my kid wants skittles from the store"), [], "G30: 'skittles' without strain intent matches nothing");
+  // Typos and single words of a name still work when they ARE asking.
+  gChecks++;
+  assert.ok(names("have you tried cali mist").includes("Kali-Mist"), "G31: a typo still resolves with strain intent");
+  gChecks++;
+  assert.ok(suggestStrainCorrection("have you tried cali mist")?.suggestion === "Kali-Mist", "G32: the spelling fix still fires with intent");
+  // A single common word of a longer name is never enough, even with intent.
+  gChecks++;
+  assert.deepEqual(names("what strain has lights in the name"), [], "G33: 'lights' alone is not Thai-Lights, even when asking");
+
+  // The strict resolvers (saves, /strain) know the aliases.
+  for (const [say, want] of [["fruity loops", "Fruit-Loops"], ["Fruity Loops", "Fruit-Loops"], ["skittles", "Zkittlez"], ["grandmas batch", "Grandmas-Batch"]]) {
+    gChecks++;
+    assert.equal(resolveStrainName(say)?.strain_name, want, `G40: resolveStrainName("${say}") -> ${want}`);
+    gChecks++;
+    assert.equal(resolveExactName(say)?.strain_name, want, `G41: resolveExactName("${say}") -> ${want}`);
+  }
+
+  // Every alias points at a real strain, spelled exactly.
+  const aliases = loadDataFile("strain-aliases.json");
+  const real = new Set(loadDataFile("strains.json").map((r) => String(r.Strain || "").trim()));
+  for (const [say, name] of Object.entries(aliases.aliases)) {
+    gChecks++;
+    assert.ok(real.has(name), `G50: alias "${say}" points at "${name}", which is not in strains.json`);
+    gChecks++;
+    assert.equal(say, say.toLowerCase().replace(/'/g, "").replace(/[^a-z0-9]+/g, " ").trim(), `G51: alias key "${say}" must be lowercase words only`);
+  }
+  for (const k of aliases.intent_only) {
+    gChecks++;
+    assert.ok(k in aliases.aliases, `G52: intent_only "${k}" is not an alias`);
+  }
+
+  // The chat block: framed as lookup results, names as people say them, no rating unless asked.
+  const bd = searchStrains("growing blue dream");
+  const chatBlock = formatStrainContext(bd, null, { chat: true, message: "growing blue dream" });
+  gChecks++;
+  assert.ok(chatBlock.includes("NOT necessarily mention") && chatBlock.includes("never say they mentioned"), "G60: the chat block says the user did not necessarily mention these");
+  gChecks++;
+  assert.ok(chatBlock.includes("Blue Dream (hybrid)") && !chatBlock.includes("Blue-Dream"), "G61: names written the way people say them");
+  gChecks++;
+  assert.ok(!chatBlock.includes("Community rating"), "G62: no rating unless they asked");
+  gChecks++;
+  assert.ok(formatStrainContext(bd, null, { chat: true, message: "what's blue dream rated" }).includes("Community rating"), "G63: the rating when they ask");
+}
+
 console.log(
   `strain-match-check: OK — ${SPLIT_JOIN.length} split/join cases, ` +
-  `${fChecks} Addendum C2 assertions, ` +
+  `${fChecks} Addendum C2 assertions, ${gChecks} strain-intent assertions, ` +
   `${STILL_MATCHES.length} regression cases, ${MUST_NOT_MATCH.length} false-positive cases, ` +
   `${USED.size} names confirmed present in strains.json, ` +
   `${RENAMED.length} renamed keys held, ` +

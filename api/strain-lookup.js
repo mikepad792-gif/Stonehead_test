@@ -1025,7 +1025,8 @@ export async function handler(event) {
     // Same shape as the tab === "plant" && topic === "STRAIN" branch, minus
     // the carry/recheck states, which need a thread this endpoint doesn't have.
     const constraints = parseConstraints(query);
-    let retrieved = searchStrains(query, constraints);
+    // Every /strain query is a strain question by construction: intent is given.
+    let retrieved = searchStrains(query, constraints, { intent: true });
 
     // ── Honest miss ───────────────────────────────────────────────────
     //
@@ -1058,7 +1059,7 @@ export async function handler(event) {
     // named, the user can see exactly what happened and disagree. Nothing is
     // being passed off as something else, which is the part that made Pink
     // Thunder a lie rather than a mistake.
-    const correction = suggestStrainCorrection(query);
+    const correction = suggestStrainCorrection(query, { intent: true });
 
     // Above this, a correction is confident enough to answer through. Below
     // it, confirming first is the right call. suggestStrainCorrection never
