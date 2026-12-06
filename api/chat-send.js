@@ -773,7 +773,7 @@ export async function handler(event) {
           }
         }
 
-        let strainBlock = formatStrainContext(matchedStrains, constraints);
+        let strainBlock = formatStrainContext(matchedStrains, constraints, { message: userContent, chat: true });
 
         // P1: surface a gentle spelling correction ("cali mist" -> Kali Mist).
         // Read-only — closest-match suggestion, never a silent swap.

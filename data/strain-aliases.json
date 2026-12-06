@@ -1,0 +1,18 @@
+{
+  "_about": "How people say strain names vs. how strains.json spells them. Keys are lowercase, spaces between words, no punctuation (apostrophes dropped: grandma's -> grandmas). Values are the exact strain_name in strains.json; scripts/strain-match-check.mjs fails if one is not. An alias is treated like the full strain name. Put an alias in intent_only when it is also an everyday word or name (skittles the candy), so it only counts when the message is asking about a strain.",
+  "aliases": {
+    "fruity loops": "Fruit-Loops",
+    "fruity loop": "Fruit-Loops",
+    "fruit loop": "Fruit-Loops",
+    "skittles": "Zkittlez",
+    "skittlez": "Zkittlez",
+    "zkittles": "Zkittlez",
+    "blue dream": "Blue-Dream",
+    "bluedream": "Blue-Dream",
+    "grandmas batch": "Grandmas-Batch",
+    "grandma batch": "Grandmas-Batch"
+  },
+  "intent_only": [
+    "skittles"
+  ]
+}
