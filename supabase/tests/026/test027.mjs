@@ -62,7 +62,7 @@ const quiet = (fn) => async (...a) => {
 const { selectSessionMemories, logMemoryRetrievals } = await import("../../../lib/sessionMemory.js");
 const { writeSegment: writeSegmentLoud, closeDueSegments } = await import("../../../lib/segmentMemory.js");
 const { runDream: runDreamLoud, backfillFacts, checkChange, ungrounded } = await import("../../../lib/dreamMemory.js");
-const { checkFact, normalizeFactKey } = await import("../../../lib/userFacts.js");
+const { checkFact, normalizeFactKey, FACT_RULES: FACT_RULES_TEXT } = await import("../../../lib/userFacts.js");
 const writeSegment = quiet(writeSegmentLoud);
 const runDream = quiet(runDreamLoud);
 
@@ -490,9 +490,69 @@ const label = (prompt, needle) => (prompt.split("\n").find((l) => l.includes(nee
   const run = await one("select * from dream_runs where id = $1", [r.run_id]);
   ok(run.status === "done" && run.segments_read === 2 && run.facts_set === 3 && run.facts_retired === 1 && run.facts_refused === 5 &&
      new Date(run.as_of).toISOString() === new Date(NEXT_MON).toISOString(), "dream_runs records the pass", JSON.stringify(run));
+  ok(Array.isArray(run.refused) && run.refused.length === 5 && run.refused.every((x) => x.key && x.reason) &&
+     run.refused.some((x) => x.key === "other.age" && x.reason.startsWith("filter")),
+    "(H) dream_runs.refused keeps each refusal as {key, reason}", JSON.stringify(run.refused));
   ok(!(await q("select user_id from users_to_dream()")).some((x) => x.user_id === D), "after its dream, the user isn't listed again");
   ok((await runDream({ userId: D, callModel: dreamChanges([]) })).status === "empty", "with nothing new, the next pass reads nothing");
 }
+// --- E/F/G (Dec 6, first manual run on Stonehead_test)
+{
+  const K = await user("dream-efg@test");
+  const T = await thread(K);
+  const S = "Their laptop is an HP EliteBook 840 G5 that got soapy water on it; caps lock flashes. StoneHead gave drying and reset steps. Their cat Karma lies in the curtain gap. They use a 4x4 tent with an 800W LED and run 5 plants.";
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab, created_at, segment_end) values ($1,$2,$3,'routine','plant',$4,$4)",
+    [K, T, S, "2026-12-06T18:00:00Z"]);
+  const fLap = await fact(K, "other.laptop", "Owns an HP EliteBook 840 G5 that got soapy water on it");
+  const longValue = "Grows in a 4x4 tent with an 800W LED, running 5 plants; " + "they keep the tent in the spare room, ".repeat(6) + "and it works";
+  const r = await runDream({ userId: K, asOf: "2026-12-07T09:00:00Z", callModel: async ({ user: p }) => {
+    const lab = (needle) => (p.split("\n").find((l) => l.includes(needle)) || "").split(" ")[0];
+    return { changes: [
+      // only addition is advice / a pending step: refused
+      { op: "set", key: "other.laptop", value: "Owns an HP EliteBook 840 G5 that got soapy water on it; drying and reset steps given, blink code check pending", sources: [lab("EliteBook"), lab("other.laptop")] },
+      // a fact plus StoneHead's guess: the guess is dropped, the fact kept
+      { op: "set", key: "pets.karma", value: "Their cat who lies in the curtain gap; partly open curtain likely shifts airflow", sources: [lab("Karma")] },
+      // nothing but advice: refused
+      { op: "set", key: "other.next", value: "StoneHead suggested checking the blink code next", sources: [lab("EliteBook")] },
+      // too long: fitted under 160 at a clause boundary, never cut mid-word
+      { op: "set", key: "grow.setup", value: longValue, sources: [lab("4x4")] },
+    ] };
+  } });
+  const cur = await current(K);
+  const get = (k) => cur.find((f) => f.fact_key === k);
+  ok(get("other.laptop").id === fLap, "(E) a change whose only addition is advice or a pending step is refused", JSON.stringify(r.refused));
+  ok(get("pets.karma")?.value === "Their cat who lies in the curtain gap", "(E) StoneHead's guess is cut out of a fact; the part they said is kept", get("pets.karma")?.value);
+  ok(!get("other.next"), "(E) a fact that is only StoneHead's advice is never written");
+  const gs = get("grow.setup")?.value || "";
+  ok(gs.length <= 160 && gs.startsWith("Grows in a 4x4 tent with an 800W LED, running 5 plants") && !/ (and|the|a|to)$/.test(gs),
+    "(F) a value over 160 characters is fitted at a clause boundary", `${gs.length}: ${gs}`);
+  const run = await one("select refused from dream_runs where id = $1", [r.run_id]);
+  ok(run.refused.some((x) => x.key === "other.laptop" && x.reason === "advice_only") && run.refused.some((x) => x.key === "other.next" && x.reason === "advice_only"),
+    "(H) the advice refusals are logged with their keys", JSON.stringify(run.refused));
+  ok(/UNDER 160 CHARACTERS/.test(FACT_RULES_TEXT) && /never tack the new detail onto the old value/.test(FACT_RULES_TEXT), "(F) the prompt asks for tighter rewrites, not appends");
+
+  // G: a second pass while one is running gets nothing; once it's done, a pass can run again
+  const B = await user("dream-busy@test");
+  const TB = await thread(B);
+  await q("insert into session_memories (user_id, thread_id, summary, frame_tag, tab) values ($1,$2,'Their dog Rex learned to sit.','routine','vibe')", [B, TB]);
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  let calls = 0;
+  const slow = async () => { calls++; await gate; return { changes: [] }; };
+  const first = runDream({ userId: B, callModel: slow });
+  await new Promise((res) => setTimeout(res, 50));
+  const second = await runDream({ userId: B, callModel: slow });
+  const callsWhileBusy = calls;
+  release();
+  const firstDone = await first;
+  // asserted after both finish: quiet() swaps console.log, and overlapping runs would swallow the line
+  ok(second.status === "busy" && callsWhileBusy === 1, "(G) a second run for the same user while one is going is skipped, no model call", JSON.stringify(second));
+  ok(firstDone.status === "done", "(G) the first run finishes");
+  ok((await q("select 1 from dream_runs where user_id = $1", [B])).length === 1, "(G) one dream_runs row, not two");
+  await q("update dream_runs set status = 'running', created_at = now() - interval '11 minutes' where user_id = $1", [B]);
+  ok((await one("select claim_dream_run($1, 'manual', now(), 1) as id", [B])).id !== null, "(G) a run stuck 'running' for over 10 minutes stops blocking");
+}
+
 {
   // SQL holds the line too, whatever JS lets through.
   ok((await one("select upsert_fact($1, 'grow.medium', 'Coco', p_source => 'dream') as id", [D])).id === null, "upsert_fact refuses a dream write to a pinned fact");
