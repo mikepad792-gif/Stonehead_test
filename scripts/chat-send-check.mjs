@@ -21,7 +21,7 @@
 //   7. The facts block (v2.5 Phase B): current facts reach the prompt, pinned
 //      and explicit first, at most 15, filtered on read, never on a safety
 //      turn, and each one is logged with its fact_id.
-//   8. Safety labels (migration 030): both messages of a turn carry the crisis
+//   9. Safety labels (migration 030): both messages of a turn carry the crisis
 //      tier and window state, never reach the model, and a turn is still saved
 //      when the columns don't exist yet. A safety turn hands the thread to
 //      memory-segment-background in entry mode instead of running postwork.
@@ -554,7 +554,7 @@ await check("strain pipeline: \"growing blue dream\" routes to the grow path, wi
   assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("STRAIN LOOKUP: MISS"), u.slice(0, 200));
 });
 
-// ── 8. Safety labels (migration 030) and the memory entry cut ─────────
+// ── 9. Safety labels (migration 030) and the memory entry cut ─────────
 const TIER1_TEXT = "honestly i don't want to be here anymore"; // tier 1: StoneHead asks first
 const RELEASE_TEXT = "my sister came by with tacos, we're gonna put on a movie. any comedy you'd pick?";
 const labelsOf = (role) => db.messages.filter((m) => m.role === role).map((m) => [m.safety_tier, m.safety_mode]);
