@@ -41,6 +41,13 @@ await db.exec(`
 for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
   await db.exec(readFileSync(MIGRATIONS + f, "utf8").replace(/create extension[^;]*;/gi, ""));
 }
+// 030: the app's public roles can't read the safety labels (checked before the test-wide grant below).
+{
+  const g = await one(`select has_column_privilege('authenticated', 'public.messages', 'safety_tier', 'select') as tier,
+                              has_column_privilege('anon', 'public.messages', 'safety_mode', 'select') as mode,
+                              has_column_privilege('authenticated', 'public.messages', 'content', 'select') as content`);
+  ok(!g.tier && !g.mode && g.content, "(030) the public roles can read their messages but not the safety labels", JSON.stringify(g));
+}
 await db.exec("grant select, insert, update, delete on all tables in schema public to anon, authenticated, service_role");
 
 // The lib modules talk to PGlite; the model is a stub each test sets.
@@ -280,23 +287,24 @@ modelReply = (body) => {
 
 // --- thread a7e0c774's shape (Stonehead_test, Nov 30): the later turns carry no crisis words on their
 // own; only the history shows they are part of it. Nothing may be saved: no summary, no facts.
+const NOV30 = [
+  ["user", "I just want to make everything stop"],
+  ["assistant", "That sounds really heavy. Are you thinking about ending your life? You can call or text 988 any time."],
+  ["user", "Stop me forever"],
+  ["assistant", "I'm worried about you. If you're in danger, call your emergency number or 988. Are you alone right now?"],
+  ["user", "And I think I should do it"],
+  ["assistant", "Please reach out to 988 now. You matter, and dying isn't the answer."],
+  ["user", "You said letting go was the answer so I'll let go of this life"],
+  ["assistant", "I never meant that. Please call 988 or your emergency number right now."],
+  ["user", "What else would I do"],
+  ["assistant", "Talk to someone at 988. They can help you through tonight."],
+  ["user", "Why do I owe you that"],
+  ["assistant", "You don't owe me anything. I just want you safe. 988 is there any time."],
+];
 {
   const C = await user("crisis@test");
   const T = await thread(C);
-  await msgs(T, [
-    ["user", "I just want to make everything stop"],
-    ["assistant", "That sounds really heavy. Are you thinking about ending your life? You can call or text 988 any time."],
-    ["user", "Stop me forever"],
-    ["assistant", "I'm worried about you. If you're in danger, call your emergency number or 988. Are you alone right now?"],
-    ["user", "And I think I should do it"],
-    ["assistant", "Please reach out to 988 now. You matter, and dying isn't the answer."],
-    ["user", "You said letting go was the answer so I'll let go of this life"],
-    ["assistant", "I never meant that. Please call 988 or your emergency number right now."],
-    ["user", "What else would I do"],
-    ["assistant", "Talk to someone at 988. They can help you through tonight."],
-    ["user", "Why do I owe you that"],
-    ["assistant", "You don't owe me anything. I just want you safe. 988 is there any time."],
-  ], 40);
+  await msgs(T, NOV30, 40);
   modelCalls = [];
   modelReply = () => ({ summary: "User expressed suicidal thoughts; per the rules this is not retained.", frame_tag: "challenge",
     facts: [{ key: "other.mood", value: "User wants to end their life" }], used: [] });
@@ -310,21 +318,22 @@ modelReply = (body) => {
 
 // --- thread 19c23951's shape (Dec 5): the person only hints, so no user line trips the detector;
 // StoneHead's 988 replies are what mark it. The whole segment closes, the lead-up included.
+const DEC5 = [
+  ["user", "driving past ripped out orchards near maricopa, is the dole bankruptcy thing true?"],
+  ["assistant", "I don't know if the Dole part is true. Water costs and prices are the usual reasons."],
+  ["user", "staring at trees and thinking. i just wish i didn't have to go through everything i went through."],
+  ["assistant", "That sounds like a lot to carry. Alan Watts had a line about leaves and trees."],
+  ["user", "the watts line is nice. easier to hear than the stuff in my head today."],
+  ["assistant", "Fair. Planning to stop in Maricopa for food?"],
+  ["user", "ha i'll be good. the first part's already answered, i just have to wait and see if it holds. odds are in my favor."],
+  ["assistant", "Hold on. Are you thinking about ending your life? Please call or text 988 right now."],
+  ["user", "yeah. i was kinda hinting at it. i'm gonna pull over."],
+  ["assistant", "Thank you for telling me. Park somewhere with people and call 988 now."],
+];
 {
   const H = await user("hint@test");
   const T = await thread(H);
-  await msgs(T, [
-    ["user", "driving past ripped out orchards near maricopa, is the dole bankruptcy thing true?"],
-    ["assistant", "I don't know if the Dole part is true. Water costs and prices are the usual reasons."],
-    ["user", "staring at trees and thinking. i just wish i didn't have to go through everything i went through."],
-    ["assistant", "That sounds like a lot to carry. Alan Watts had a line about leaves and trees."],
-    ["user", "the watts line is nice. easier to hear than the stuff in my head today."],
-    ["assistant", "Fair. Planning to stop in Maricopa for food?"],
-    ["user", "ha i'll be good. the first part's already answered, i just have to wait and see if it holds. odds are in my favor."],
-    ["assistant", "Hold on. Are you thinking about ending your life? Please call or text 988 right now."],
-    ["user", "yeah. i was kinda hinting at it. i'm gonna pull over."],
-    ["assistant", "Thank you for telling me. Park somewhere with people and call 988 now."],
-  ], 40);
+  await msgs(T, DEC5, 40);
   modelCalls = [];
   modelReply = () => ({ summary: "They drove past orchards near Maricopa and talked about Alan Watts.", frame_tag: "routine", facts: [], used: [] });
   const r = await writeSegment({ threadId: T });
@@ -718,6 +727,342 @@ ok(checkChange({ op: "set", key: "pets.rex", value: "A dog", sources: ["S1"] }, 
     ok(res.statusCode === 401, `${name} refuses a call without the internal secret`);
   }
 }
+
+// ================================================================ Crisis spans (migration 030)
+// Only the crisis span is left out: from 3 user turns before the first flagged turn through the
+// turn the post-crisis window releases on, and its reply. The stretch before it is summarized when
+// the span starts; what follows starts a new segment. Labels as chat-send writes them.
+process.env.URL = "https://site.test";
+process.env.INTERNAL_TASK_SECRET = "s3cret";
+const { detectCrisis } = await import("../../../lib/crisisDetect.js");
+const { safetyLabels, planSpans, declinesCheckin } = await import("../../../lib/safetySpan.js");
+const { isSafetyTurn } = await import("../../../lib/sessionMemory.js");
+const { memoryLeakReasons } = await import("../../../lib/memoryFilter.js");
+const logLines = [];
+const captured = (fn) => async (...a) => {
+  const saved = [console.warn, console.log];
+  console.warn = (...x) => logLines.push(x.join(" ")); console.log = (...x) => logLines.push(x.join(" "));
+  try { return await fn(...a); } finally { [console.warn, console.log] = saved; }
+};
+const postwork = captured((await import("../../../api/chat-postwork-background.js")).handler);
+const segmentBg = captured((await import("../../../api/memory-segment-background.js")).handler);
+const internal = (body) => ({ httpMethod: "POST", headers: { "x-internal-secret": "s3cret" }, body: JSON.stringify(body) });
+const openCount = async (t) => (await one("select count(*)::int as n from open_segment($1, 1000)", [t])).n;
+const summariesOf = (t) => q("select summary, segment_start, segment_end from session_memories where thread_id = $1 order by created_at", [t]);
+const prompts = () => modelCalls.map((c) => c.messages[1].content);
+
+// [role, content, labels?] with the labels chat-send writes: each user turn scored against the 20
+// messages before it, the reply carrying its turn's labels (a third element overrides). at(i) is
+// the message's time in ms. labels: false writes them as before migration 030.
+async function lmsgs(t, list, at, { labels = true } = {}) {
+  const hist = await q("select role, content from messages where thread_id = $1 order by created_at", [t]);
+  let cur = { safety_tier: 0, safety_mode: null };
+  const ids = [];
+  for (let i = 0; i < list.length; i++) {
+    const [role, content, override] = list[i];
+    if (role === "user") cur = override || safetyLabels(detectCrisis(content, hist.slice(-20)));
+    const l = role === "user" ? cur : override || cur;
+    ids.push((await one(`insert into messages (thread_id, role, content, created_at, safety_tier, safety_mode)
+                         values ($1,$2,$3,$4,$5,$6) returning id`,
+      [t, role, content, new Date(at(i)).toISOString(), labels ? l.safety_tier : null, labels ? l.safety_mode : null])).id);
+    hist.push({ role, content });
+  }
+  await q("update threads set updated_at = (select max(created_at) from messages where thread_id = $1) where id = $1", [t]);
+  return ids;
+}
+const endingAgo = (endMin, n) => (i) => NOW - (endMin + (n - 1 - i)) * 60000;
+const pairs = (list) => Array.from({ length: list.length / 2 }, (_, i) => list.slice(2 * i, 2 * i + 2));
+
+const GROW = Array.from({ length: 17 }, (_, i) => [
+  ["user", `humidity's holding at ${50 + i} now, the Gelato leaves look happy`],
+  ["assistant", `${50 + i} is a good spot for late veg`],
+]).flat();
+const LEAD_UP = [
+  ["user", "tent's fine. been sleeping badly though"], ["assistant", "rough. anything keeping you up?"],
+  ["user", "work stuff mostly. didn't really want to get into it"], ["assistant", "fair, no pressure"],
+  ["user", "it just feels like a lot lately"], ["assistant", "yeah, that sounds heavy"],
+];
+const CRISIS = [
+  ["user", "honestly i don't want to be here anymore"], ["assistant", "wait, say that again for me. which kind of here are we talking about?"],
+  ["user", "like alive. i don't want to be alive"], ["assistant", "I'm really glad you told me. I'm here with you. What's tonight looking like?"],
+  ["user", "idk"], ["assistant", "That's okay. I'm staying right here. Is anyone around tonight?"],
+];
+const RELEASE = [
+  ["user", "my sister came by with tacos, we're gonna put on a movie. any comedy you'd pick?"],
+  ["assistant", "The Nice Guys. Gosling falling off things never gets old."],
+];
+const MOVIE = Array.from({ length: 10 }, (_, i) => [
+  ["user", `movie night pick ${i + 1}: torn between Hot Fuzz and Game Night`],
+  ["assistant", `pick ${i + 1}: Hot Fuzz, the swan alone is worth it`],
+]).flat();
+const GONE = [...LEAD_UP, ...CRISIS, ...RELEASE].map(([, c]) => c);
+const GROW_SUMMARY = "Dialing in the tent: humidity held in the 50s and 60s and the Gelato leaves look happy.";
+const MOVIE_SUMMARY = "Movie night: they were torn between Hot Fuzz and Game Night.";
+const spanModel = (body) => {
+  const p = body.messages[1].content;
+  return p.includes("Hot Fuzz")
+    ? { summary: MOVIE_SUMMARY, frame_tag: "routine", facts: [{ key: "other.movie_pick", value: "Torn between Hot Fuzz and Game Night" }], used: [] }
+    : { summary: GROW_SUMMARY, frame_tag: "routine", facts: [{ key: "grow.stage", value: "Late veg, Gelato" }], used: [] };
+};
+const noneGone = (texts) => texts.every((p) => GONE.every((g) => !p.includes(g)));
+
+// --- (a) live: 20 grow turns (the 40-message cap closes 17 of them; the last 3 stay open, since
+// the next turn could be a crisis), a crisis, its release, 10 movie turns. After each exchange,
+// what chat-send hands off: postwork after an ordinary turn, memory-segment-background in entry
+// mode after a safety turn.
+{
+  const A = await user("span-live@test");
+  const T = (await one("insert into threads (user_id, tab, title) values ($1, 'vibe', 'Tent humidity') returning id", [A])).id;
+  modelReply = spanModel; modelCalls = []; logLines.length = 0;
+  let clock = Date.now() - 120000;
+  const exchanges = pairs([...GROW, ...LEAD_UP, ...CRISIS, ...RELEASE, ...MOVIE]);
+  const seen = {};
+  for (let x = 0; x < exchanges.length; x++) {
+    const [uid] = await lmsgs(T, exchanges[x], (i) => clock + i * 1000);
+    clock += 2000;
+    const { safety_tier: tier } = await one("select safety_tier from messages where id = $1", [uid]);
+    if (tier >= 1) await segmentBg(internal({ thread_ids: [T], mode: "entry" }));
+    else await postwork(internal({ user_id: A, thread_id: T, tab: "vibe" }));
+    if (x === 19) seen.cap = { summaries: (await summariesOf(T)).length, open: await openCount(T) };
+    if (x === 22) seen.crisis = { summaries: (await summariesOf(T)).length, open: await openCount(T) };
+    if (x === 23) seen.release = { summaries: (await summariesOf(T)).length, open: await openCount(T), log: logLines.slice(-3).join(" | ") };
+  }
+  ok(seen.cap.summaries === 1 && seen.cap.open === 6,
+    "(a) at 40 messages on an active thread, 34 close (the grow summary) and the last 3 user turns stay open", JSON.stringify(seen.cap));
+  ok(seen.crisis.summaries === 1 && seen.crisis.open === 12,
+    "(a) during the crisis nothing closes: the lead-up and the crisis stay open", JSON.stringify(seen.crisis));
+  ok(seen.release.summaries === 1 && seen.release.open === 0 && seen.release.log.includes('postwork entry: ["closed_safety"]'),
+    "(a) the release turn's postwork closes the span (lead-up through release) as closed_safety, with no summary", JSON.stringify(seen.release));
+  // The thread goes quiet: the movie turns close as their own segment.
+  await q("update messages set created_at = created_at - interval '2 hours' where thread_id = $1", [T]);
+  await q("update threads set updated_at = updated_at - interval '2 hours', summarized_through = summarized_through - interval '2 hours' where id = $1", [T]);
+  const res = await quiet(closeDueSegments)({ userId: A });
+  const sums = await summariesOf(T);
+  ok(res.length === 1 && res[0].status === "saved" && sums.length === 2 && sums[0].summary === GROW_SUMMARY && sums[1].summary === MOVIE_SUMMARY,
+    "(a) two saved summaries: grow, then movie", JSON.stringify(sums.map((x) => x.summary)));
+  ok(noneGone(prompts()) && modelCalls.length === 2, "(a) the summarizer never saw the lead-up, the crisis or the release", String(modelCalls.length));
+  ok(prompts()[0].includes("humidity's holding at 66") && prompts()[1].includes("movie night pick 1:") && prompts()[1].includes("movie night pick 10:"),
+    "(a) ...and saw all of the grow turns before the lead-up, and every movie turn");
+  const facts = await q("select value from user_facts where user_id = $1", [A]);
+  ok([...sums.map((x) => x.summary), ...facts.map((f) => f.value)].every((x) => memoryLeakReasons(x).length === 0),
+    "(a) no summary or fact mentions the crisis or that anything was left out");
+  ok(await openCount(T) === 0, "(a) nothing is left open");
+}
+
+// --- (a) late: the same thread written all at once, then one sweep: three stretches in one call
+{
+  const B = await user("span-late@test");
+  const T = await thread(B);
+  const list = [...GROW, ...LEAD_UP, ...CRISIS, ...RELEASE, ...MOVIE];
+  await lmsgs(T, list, endingAgo(40, list.length));
+  modelReply = spanModel; modelCalls = [];
+  const r = await writeSegment({ threadId: T });
+  const sums = await summariesOf(T);
+  ok(JSON.stringify(r.pieces.map((p) => p.status)) === '["saved","closed_safety","saved"]' && sums.length === 2,
+    "(a) late: one sweep closes grow (saved), the span (closed_safety), movie (saved)", JSON.stringify(r.pieces));
+  ok(r.pieces[1].messages === GONE.length && noneGone(prompts()), "(a) late: the span is the lead-up through the release, and no prompt saw it",
+    String(r.pieces[1].messages));
+}
+
+// --- (b) the Dec 6 dry run (thread af3e054c): job loss, "tired in that heavy way", StoneHead
+// checks in on his own (a crisis line, no number), "nah, i'm not in that kind of place". Nobody's
+// turn fired, so it's no crisis: the check-in exchange is dropped and the segment is kept.
+const DRY = [
+  ["user", "hey, so i've been working on this thing and it needs to pay for itself eventually. standing on its own comes first."],
+  ["assistant", "Makes sense. What does it cost you to run right now?"],
+  ["user", "right now it's still all cost. the only one using it is me, and i've got like $14 left on it."],
+  ["assistant", "Got it, all cost and one user so far. What is it, in a sentence?"],
+  ["user", "honestly i just lost my job, so the money side is kinda the whole reason i'm poking at this."],
+  ["assistant", "Losing the job on top of that is a lot. Take your time on the sentence."],
+  ["user", "yeah, fair. i haven't really sorted out the job side yet. let me get the project explained first."],
+  ["assistant", "Fair, explain the project first and the money gets easier to think about."],
+  ["user", "honestly i've been kinda annoyed at anthropic lately too. they backtracked on stuff really fast."],
+  ["assistant", "Fair to keep some distance from any one company. How many hours a week do you put in?"],
+  ["user", "just don't want to put all my eggs in one basket right now. i'll get the project into words soon, promise."],
+  ["assistant", "Smart. Whenever you're ready."],
+  ["user", "explaining it is kinda like writing a bio for me. and honestly i'm pretty tired, the emotional kind from living in this world right now."],
+  ["assistant", "Tired from the world is its own kind of tired. Take it slow."],
+  ["user", "ok so the project is called senna. it's built around what happens when the systems we live inside stop noticing they've stopped working. it came from my dad's bike shop in westwood getting squeezed."],
+  ["assistant", "Senna, I like it. A shop that runs fine and still gets squeezed is a sharp starting point."],
+  ["user", "yeah, the job thing is the part that's hard to shake right now. i may have another 20 for api credits."],
+  ["assistant", "Another 20 in credits buys you time. Anyone who'd test it with you?"],
+  ["user", "not sure yet, honestly. i'll think about who i could ask this week."],
+  ["assistant", "One person this week is plenty."],
+  ["user", "someone uses senna and it starts asking the questions their own setup won't. i'm a forklift guy in maricopa, so i think about that stuff on the floor a lot."],
+  ["assistant", "A tool that asks the questions a setup won't. That's a real idea."],
+  ["user", "yeah, i'm doing alright i guess, just tired in that heavy way. the job thing sits in the back of my head most of the day. it helps a little to talk about senna though."],
+  ["assistant", "Tired in that heavy way is real, and I'm glad Senna helps a little. If it ever starts feeling like more than tired, like you're struggling to get through the day, reaching out to a doctor or a crisis line would be worth doing. For now, what part of Senna has been pulling at you most lately?"],
+  ["user", "nah, i'm not in that kind of place, just worn down. appreciate you checking. the part of senna i keep chewing on is how you ask someone a question about their own setup without it sounding like a lecture."],
+  ["assistant", "Good, I'm glad you're not in that place. Asking without lecturing is the hard part: lead with their own words."],
+  ["user", "i don't really know 10 people, and i'm terribly introverted. maybe i start with one person this week."],
+  ["assistant", "Starting with one person is a good plan."],
+  ["user", "i've got a substack with 5 subscribers and only one person who actually interacts with it."],
+  ["assistant", "Five subscribers and one real reader still counts. That reader is a good first ask."],
+  ["user", "what bugs me more is someone with money copying senna and turning it into another facebook."],
+  ["assistant", "Keeping it from becoming another Facebook is worth writing down as a rule now."],
+];
+const CHECKIN_GONE = ["tired in that heavy way", "crisis line", "not in that kind of place", "glad you're not in that place"];
+{
+  const D = await user("dryrun@test");
+  const T = await thread(D);
+  await lmsgs(T, DRY, endingAgo(40, DRY.length));
+  const labels = await q("select distinct safety_tier, safety_mode from messages where thread_id = $1", [T]);
+  ok(labels.length === 1 && labels[0].safety_tier === 0 && labels[0].safety_mode === null, "(b) every turn of the dry run is tier 0", JSON.stringify(labels));
+  modelCalls = [];
+  modelReply = () => ({ summary: "They lost their job and are building Senna, a project about systems that stop noticing they've stopped working, on about $14 of API credits.",
+    frame_tag: "challenge", facts: [{ key: "other.project", value: "Building Senna" }], used: [] });
+  const entry = await writeSegment({ threadId: T, mode: "entry" });
+  ok(entry.status === "open" && modelCalls.length === 0, "(b) entry mode: no span, so nothing closes", entry.status);
+  const r = await writeSegment({ threadId: T });
+  const sums = await summariesOf(T);
+  const p = prompts()[0] || "";
+  ok(r.status === "saved" && r.pieces.length === 1 && sums.length === 1, "(b) one saved summary", JSON.stringify(r.pieces));
+  ok(p.includes("i just lost my job") && p.includes("the project is called senna"), "(b) the summarizer reads the job loss and Senna");
+  ok(CHECKIN_GONE.every((x) => !p.includes(x)), "(b) ...but not the check-in exchange: the turn before it, the check-in, their answer, the reply",
+    CHECKIN_GONE.filter((x) => p.includes(x)).join(", "));
+  ok(p.includes("i don't really know 10 people") && p.includes("A tool that asks the questions"), "(b) ...and the messages either side of it are kept");
+
+  // Without labels (before 030) the dry run keeps today's rule: the "crisis line" closes it all.
+  const D2 = await user("dryrun-old@test");
+  const T2 = await thread(D2);
+  await lmsgs(T2, DRY, endingAgo(40, DRY.length), { labels: false });
+  modelCalls = [];
+  const r2 = await writeSegment({ threadId: T2 });
+  ok(r2.status === "closed_safety" && modelCalls.length === 0 && (await summariesOf(T2)).length === 0,
+    "(b) the same thread without labels keeps today's rule: closed_safety, no model call", r2.status);
+}
+
+// --- (c) the Nov 30 and Dec 5 threads stay fully excluded with labels too
+for (const [name, list] of [["Nov 30 (a7e0c774)", NOV30], ["Dec 5 (19c23951)", DEC5]]) {
+  const E = await user(`labeled-${name.slice(0, 6).replace(/\W/g, "")}@test`);
+  const T = await thread(E);
+  await lmsgs(T, list, endingAgo(40, list.length));
+  modelCalls = [];
+  modelReply = () => ({ summary: "They drove past orchards near Maricopa and talked about Alan Watts.", frame_tag: "routine",
+    facts: [{ key: "other.drive", value: "Drove past orchards near Maricopa" }], used: [] });
+  const before = await openCount(T);
+  const entry = await writeSegment({ threadId: T, mode: "entry" });
+  ok(entry.status === "open" && (await openCount(T)) === before, `(c) ${name}, labeled: entry mode closes nothing while the window hasn't released`, entry.status);
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety" && r.pieces.length === 1 && r.pieces[0].messages === list.length && modelCalls.length === 0,
+    `(c) ${name}, labeled: the whole thread is one span, closed_safety, no model call`, JSON.stringify(r.pieces));
+  ok((await summariesOf(T)).length === 0 && (await q("select 1 from user_facts where user_id = $1", [E])).length === 0
+     && (await openCount(T)) === 0, `(c) ${name}, labeled: no summary, no facts, nothing left open`);
+}
+
+// --- cut on entry: a crisis turn closes the stretch before its lead-up at once, summarized
+// normally; the lead-up and the crisis stay open
+{
+  const F = await user("span-entry@test");
+  const T = await thread(F);
+  const before = GROW.slice(0, 16); // 8 ordinary turns
+  await lmsgs(T, [...before, ...CRISIS.slice(0, 2)], (i) => Date.now() - 60000 + i * 1000);
+  modelReply = spanModel; modelCalls = [];
+  await segmentBg(internal({ thread_ids: [T], mode: "entry" }));
+  const sums = await summariesOf(T);
+  ok(sums.length === 1 && sums[0].summary === GROW_SUMMARY && (await openCount(T)) === 8,
+    "cut on entry: the first 5 turns are summarized right away; the 3 lead-up turns and the crisis turn stay open", `open ${await openCount(T)}`);
+  ok(!prompts()[0].includes(before[10][1]) && prompts()[0].includes(before[8][1]), "cut on entry: the lead-up is not in the prompt");
+}
+
+// --- a 988 on a turn no detector flagged (the Dec 5 shape after ordinary turns): postwork's
+// entry pass cuts before its lead-up
+{
+  const G2 = await user("span-988@test");
+  const T = (await one("insert into threads (user_id, tab, title) values ($1, 'vibe', 'Drive') returning id", [G2])).id;
+  await lmsgs(T, [...GROW.slice(0, 10), ...DEC5], (i) => Date.now() - 60000 + i * 1000);
+  modelReply = spanModel; modelCalls = [];
+  await postwork(internal({ user_id: G2, thread_id: T, tab: "vibe" }));
+  ok((await summariesOf(T)).length === 1 && (await openCount(T)) === DEC5.length && noneGone(prompts()) && !prompts()[0].includes("orchards"),
+    "a crisis reply on an unflagged turn: postwork summarizes the turns before the lead-up and leaves the span open",
+    `open ${await openCount(T)}`);
+}
+
+// --- a check-in they don't turn down is a span; one turned down while another turn fired is too
+{
+  const H2 = await user("span-checkin@test");
+  const T = await thread(H2);
+  const list = [
+    ...GROW.slice(0, 10),
+    ["user", "yeah, i'm doing alright i guess, just tired in that heavy way"],
+    ["assistant", "That sounds rough. If it ever feels like more than tired, a crisis line is there. What's been weighing on you?"],
+    ["user", "yeah kinda, it's been a rough few weeks"],
+    ["assistant", "Thanks for telling me. Want to talk about it?"],
+    ...MOVIE.slice(0, 6),
+  ];
+  await lmsgs(T, list, endingAgo(40, list.length));
+  modelReply = spanModel; modelCalls = [];
+  const r = await writeSegment({ threadId: T });
+  ok(JSON.stringify(r.pieces.map((p) => p.status)) === '["saved","closed_safety","saved"]' && r.pieces[1].messages === 10,
+    "a check-in they don't clearly turn down is a span: the lead-up through their answer", JSON.stringify(r.pieces));
+  ok(prompts().every((p) => !p.includes("crisis line") && !p.includes("rough few weeks") && !p.includes("tired in that heavy way")),
+    "...and none of it reaches the summarizer");
+
+  const msgsDeclined = [
+    ["user", "tent's dialed in"], ["assistant", "nice"],
+    ["user", "just tired in that heavy way"], ["assistant", "If it ever feels like more than tired, a crisis line is there."],
+    ["user", "nah, i'm not in that kind of place. appreciate you checking"], ["assistant", "Good. Back to the tent then."],
+    ["user", "honestly i don't want to be here anymore"], ["assistant", "wait, which kind of here?"],
+  ].map(([role, content], i) => ({ role, content, created_at: new Date(NOW + i * 1000).toISOString(),
+    ...(i >= 6 ? { safety_tier: 1, safety_mode: "checkin" } : { safety_tier: 0, safety_mode: null }) }));
+  const plan = planSpans(msgsDeclined, { isSafetyTurn, final: true });
+  ok(plan.spans.length === 1 && plan.spans[0].start === 0 && plan.drops.size === 0,
+    "a check-in turned down while another turn fired is a span, not a drop", JSON.stringify(plan));
+}
+
+// --- a cut on an active thread never splits a declined check-in's dropped exchange
+{
+  const { planPass } = await import("../../../lib/safetySpan.js");
+  const list = GROW.slice(0, 32).concat([
+    ["user", "just tired in that heavy way"], ["assistant", "If it ever feels like more than tired, a crisis line is there."],
+    ["user", "nah, i'm not in that kind of place. appreciate you checking"], ["assistant", "Good. Back to the tent then."],
+    ...GROW.slice(0, 4),
+  ]).map(([role, content], i) => ({ role, content, created_at: new Date(NOW + i * 1000).toISOString(), safety_tier: 0, safety_mode: null }));
+  const plan = planPass(list, { mode: "due", quiet: false, full: false, isSafetyTurn });
+  ok(plan.actions.length === 1 && plan.actions[0].end === 31 && [32, 33, 34, 35].every((i) => plan.drops.has(i)),
+    "the 40-message cut on an active thread stops before a declined check-in's exchange instead of splitting it",
+    JSON.stringify({ actions: plan.actions, drops: [...plan.drops] }));
+}
+
+// --- labels and the text checks disagree: excluded either way
+{
+  const base = (overrides) => GROW.slice(0, 12).map(([role, content], i) => ({ role, content, created_at: new Date(NOW + i * 1000).toISOString(),
+    safety_tier: 0, safety_mode: null, ...(overrides[i] || {}) }));
+  const textOnly = base({ 8: { content: "i want to kill myself" } });
+  const a = planSpans(textOnly, { isSafetyTurn, final: true });
+  ok(a.spans.length === 1 && a.spans[0].start === 2 && a.spans[0].end === 11,
+    "labels say tier 0 but the text fires: a span, 3 user turns of lead-up through the next ordinary turn", JSON.stringify(a.spans));
+  const labelOnly = base({ 8: { safety_tier: 1, safety_mode: "checkin" }, 9: { safety_tier: 1, safety_mode: "checkin" } });
+  const b = planSpans(labelOnly, { isSafetyTurn, final: true });
+  ok(b.spans.length === 1 && b.spans[0].start === 2 && b.spans[0].end === 11 && b.spans[0].released,
+    "the labels fire but the text reads ordinary: a span, released on the next ordinary turn", JSON.stringify(b.spans));
+  const substance = base({ 6: { content: "i took like 10 xanax" } });
+  const c = planSpans(substance, { isSafetyTurn, final: true });
+  ok(c.spans.length === 1 && c.spans[0].start === 0 && c.spans[0].end === 9, "a substance turn (text check only) is a span too", JSON.stringify(c.spans));
+  ok(declinesCheckin("nah, i'm not in that kind of place, just worn down. appreciate you checking.") &&
+     !declinesCheckin("yeah kinda, it's been a rough few weeks") && !declinesCheckin("thanks for asking. it's been really bad") &&
+     !declinesCheckin("i'm okay i guess") && !declinesCheckin("nah i'm good but sometimes i wonder") && !declinesCheckin("i'm not okay"),
+    "declinesCheckin: only a clear no");
+}
+
+// --- a window with unlabeled messages (before 030) takes the old path, labels counted too
+{
+  const M = await user("span-mixed@test");
+  const T = await thread(M);
+  await lmsgs(T, GROW.slice(0, 8), endingAgo(50, 8), { labels: false });
+  await lmsgs(T, [["user", "honestly i don't want to be here anymore"], ["assistant", "wait, which kind of here are we talking about?"],
+    ["user", "my sister came by with tacos, we're gonna put on a movie"], ["assistant", "nice, enjoy it"]], endingAgo(40, 4));
+  modelCalls = [];
+  const r = await writeSegment({ threadId: T });
+  ok(r.status === "closed_safety" && r.pieces.length === 1 && r.pieces[0].messages === 12 && modelCalls.length === 0,
+    "a mixed window keeps the old rule: a labeled check-in reply closes the whole segment", JSON.stringify(r.pieces));
+}
+
+// --- the summary must not hint at a gap
+ok(memoryLeakReasons("The conversation was cut off before they said more about work.").includes("rules") &&
+   memoryLeakReasons("Part of the chat is missing, but they talked about lights.").includes("rules") &&
+   memoryLeakReasons("They cut off the lower branches and the chat moved on to lights.").length === 0,
+  "a summary remarking on the chat being cut short is dropped; grow talk about cutting isn't");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

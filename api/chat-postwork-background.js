@@ -25,7 +25,7 @@ import { DEFAULT_TITLES } from "../lib/constants.js";
 import { generateTopicTitle } from "../lib/titleGen.js";
 import { threadEverFired } from "../lib/crisisDetect.js";
 import { detectSubstance } from "../lib/substanceDetect.js";
-import { closeDueSegments } from "../lib/segmentMemory.js";
+import { closeDueSegments, writeSegment } from "../lib/segmentMemory.js";
 import { detectSaveIntent } from "../lib/saveIntent.js";
 import { addLikedStrain } from "../lib/likedStrains.js";
 
@@ -127,6 +127,20 @@ export async function handler(event) {
     }
   } catch (e) {
     console.error("postwork segments failed:", e.message);
+  }
+
+  // ── This thread, in entry mode (lib/safetySpan.js) ──────────────────
+  // Closes a crisis span once its post-crisis window has released (this
+  // ordinary turn may be the release), and cuts the segment before a span
+  // StoneHead's reply just started (a 988 on a turn no detector flagged).
+  // Nothing else closes here: the rest waits for quiet or 40 messages.
+  try {
+    const entry = await writeSegment({ threadId: thread_id, userId: user_id, mode: "entry" });
+    if (entry.pieces.length) {
+      console.log("postwork entry:", JSON.stringify(entry.pieces.map((r) => r.status)));
+    }
+  } catch (e) {
+    console.error("postwork entry failed:", e.message);
   }
 
   // ── Conversational strain save (plant tab only) ─────────────────────
