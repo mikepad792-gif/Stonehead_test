@@ -595,6 +595,45 @@ async function sendChips(message, extra = {}, tab = "vibe") {
   });
   return { status: res.statusCode, body: JSON.parse(res.body) };
 }
+// Watches the threads table: reads that ask for 031's chip columns, other
+// reads, and writes to the chip columns. With missing031, the chip reads and
+// writes fail the way PostgREST answers before 031. With readError, every
+// thread read fails with it.
+function watchThreads({ missing031 = false, readError = null } = {}) {
+  const realFrom = supabaseAdmin.from;
+  const seen = { chipReads: 0, plainReads: 0, chipWrites: 0 };
+  const failing = (error) => {
+    const res = { data: null, error };
+    const chain = new Proxy({}, { get: (_t, k) => (k === "then" ? (r) => r(res) : () => chain) });
+    return chain;
+  };
+  supabaseAdmin.from = (t) => {
+    const b = realFrom(t);
+    if (t !== "threads") return b;
+    return new Proxy(b, {
+      get(target, prop) {
+        if (prop === "select") return (cols = "") => {
+          if (!/started_chip|chip_replied/.test(cols)) {
+            seen.plainReads++;
+            return readError ? failing(readError) : target.select(cols);
+          }
+          seen.chipReads++;
+          if (readError) return failing(readError);
+          return missing031 ? failing({ code: "42703", message: "column threads.started_chip does not exist" }) : target.select(cols);
+        };
+        if (prop === "update") return (patch) => {
+          if (!patch || !("started_chip" in patch || "chip_replied" in patch)) return target.update(patch);
+          seen.chipWrites++;
+          return missing031
+            ? failing({ code: "PGRST204", message: "Could not find the 'started_chip' column of 'threads' in the schema cache" })
+            : target.update(patch);
+        };
+        return target[prop];
+      },
+    });
+  };
+  return { seen, restore: () => { supabaseAdmin.from = realFrom; } };
+}
 
 await check("chips shown: the first message counts each chip that was on the empty screen, once per thread", async () => {
   const { status } = await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN });
@@ -624,6 +663,27 @@ await check("chips replied: the next message in a chip's thread counts once", as
   await sendChips("and the anglerfish thing is wild");
   assert.equal(chipCount("replied", TAPPED), 1, "replied twice in one thread");
   assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 1 });
+});
+
+await check("chips replied: no thread write in a thread a chip didn't start, or once its reply is counted", async () => {
+  const w = watchThreads();
+  try {
+    await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN });
+    await sendChips(FOLLOW_UP);
+    await sendChips("and the anglerfish thing is wild");
+    assert.equal(w.seen.chipWrites, 0, "a thread a chip didn't start wrote the chip columns");
+    seed();
+    await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+    assert.equal(w.seen.chipWrites, 1, "started_chip");
+    await sendChips(FOLLOW_UP);
+    assert.equal(w.seen.chipWrites, 2, "chip_replied");
+    await sendChips("and the anglerfish thing is wild");
+    assert.equal(w.seen.chipWrites, 2, "wrote again after the reply was counted");
+    assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 1 });
+    assert.deepEqual([w.seen.chipReads, w.seen.plainReads], [6, 0], "each turn reads the thread once, with the chip columns");
+  } finally {
+    w.restore();
+  }
 });
 
 await check("chips: a typed first message is never picked, and its thread never counts a reply", async () => {
@@ -710,47 +770,56 @@ await check("chips: nothing counts on a safety turn", async () => {
   assert.equal(thisThread().chip_replied, false);
 });
 
-// Last in this file: it turns the clock 11 minutes ahead to end the skip.
-await check("chips before migration 031: the chat works, counts are skipped for 10 minutes, then tried again", async () => {
-  const realFrom = supabaseAdmin.from;
+await check("chips: a thread read that fails for another reason is still a 404, and the chip columns aren't skipped after it", async () => {
+  // What PostgREST answers for a thread that isn't the caller's, or is gone.
+  let w = watchThreads({ readError: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } });
+  try {
+    const res = await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+    assert.equal(res.status, 404, JSON.stringify(res.body));
+    assert.deepEqual(w.seen, { chipReads: 1, plainReads: 0, chipWrites: 0 }, "read again without the chip columns");
+    assert.equal(db.messages.length, 0);
+  } finally {
+    w.restore();
+  }
+  w = watchThreads();
+  try {
+    await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+    await sendChips(FOLLOW_UP);
+    assert.deepEqual([w.seen.chipReads, w.seen.plainReads], [2, 0], "the chip columns were skipped after an unrelated error");
+    assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 1 });
+  } finally {
+    w.restore();
+  }
+});
+
+// Last in this file: it turns the clock 11 minutes ahead to end the skips.
+await check("chips before migration 031: the chat works, the chip columns and counts are skipped for 10 minutes, then tried again", async () => {
   const realNow = Date.now;
-  let chipWrites = 0;
-  supabaseAdmin.from = (t) => {
-    const b = realFrom(t);
-    if (t !== "threads") return b;
-    return new Proxy(b, {
-      get(target, prop) {
-        if (prop !== "update") return target[prop];
-        return (patch) => {
-          if (!patch || !("started_chip" in patch || "chip_replied" in patch)) return target.update(patch);
-          chipWrites++;
-          if (chipSchema) return target.update(patch);
-          const fail = { data: null, error: { code: "PGRST204", message: "Could not find the 'started_chip' column of 'threads' in the schema cache" } };
-          const chain = new Proxy({}, { get: (_t, k) => (k === "then" ? (r) => r(fail) : () => chain) });
-          return chain;
-        };
-      },
-    });
-  };
+  const w = watchThreads({ missing031: true });
   chipSchema = false;
   try {
     const first = await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.equal(db.messages.length, 2, "the turn wasn't saved");
-    assert.equal(bumps().length, 4, `bump_chip attempts: ${bumps().length}`); // the four shown, at once; the pick's write failed first
-    assert.equal(chipWrites, 1);
-    rpcCalls = []; chipWrites = 0;
+    // Read with the chip columns, refused, read again without; the pick's write refused.
+    assert.deepEqual(w.seen, { chipReads: 1, plainReads: 1, chipWrites: 1 });
+    assert.equal(bumps().length, 4, `bump_chip attempts: ${bumps().length}`); // the four shown, sent at once
+    rpcCalls = [];
+    Object.assign(w.seen, { chipReads: 0, plainReads: 0, chipWrites: 0 });
     const second = await sendChips(FOLLOW_UP);
     assert.equal(second.status, 200);
-    assert.equal(bumps().length + chipWrites, 0, "tried again inside 10 minutes");
-    // 031 applied, 11 minutes on: counted again.
+    assert.deepEqual(w.seen, { chipReads: 0, plainReads: 1, chipWrites: 0 }, "the chip columns were asked for again inside 10 minutes");
+    assert.equal(bumps().length, 0, "counted again inside 10 minutes");
+    // 031 applied, 11 minutes on: both come back.
+    w.restore();
     chipSchema = true;
     Date.now = () => realNow() + 11 * 60 * 1000;
     seed();
     await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
-    assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 0 });
+    await sendChips(FOLLOW_UP);
+    assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 1 });
   } finally {
-    supabaseAdmin.from = realFrom;
+    w.restore();
     Date.now = realNow;
     chipSchema = true;
   }

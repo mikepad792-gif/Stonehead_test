@@ -21,8 +21,8 @@
 -- Writes go only through bump_chip(), service role only. The service role can read chip_stats;
 -- nobody else can read it or write it directly.
 --
--- Until this runs, chat-send's chip counts fail, get logged once, and are skipped for 10 minutes;
--- the chat itself is unaffected.
+-- Until this runs, chat-send reads threads without the two chip columns and skips chip counts,
+-- logging a warning and trying again every 10 minutes; the chat itself is unaffected.
 -- Safe to run again.
 
 create table if not exists public.chip_stats (

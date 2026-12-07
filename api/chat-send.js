@@ -248,12 +248,8 @@ export async function handler(event) {
       memoryMatches,
       userFacts,
     ] = await Promise.all([
-      supabaseAdmin
-        .from("threads")
-        .select("id, user_id, tab, title")
-        .eq("id", thread_id)
-        .eq("user_id", user_id)
-        .single(),
+      // With 031's chip columns when they exist (loadThread, below).
+      loadThread(thread_id, user_id),
       supabaseAdmin
         .from("users")
         .select("daily_message_count, last_message_date, is_subscribed, subscription_expires, is_founder, age_verified, self_reported_age_band")
@@ -1207,6 +1203,8 @@ export async function handler(event) {
             threadId: thread_id,
             tab: thread.tab,
             firstMessage: history.length === 0,
+            startedChip: thread.started_chip,
+            chipReplied: thread.chip_replied,
             shownChips: body.shown_chips,
             fromChip: body.from_chip,
             message: text.trim(),
@@ -1368,4 +1366,38 @@ function readChatCompletion(aiData) {
   // guarantee lives here, same as the Discord bot (api/strain-lookup.js).
   reply = stripLongDashes(reply);
   return { ok: true, reply, rawContent, finishReason, aiData };
+}
+
+// ── Loading the thread ──────────────────────────────────────────────
+// With the chip columns from migration 031, so a later message in a thread a
+// chip didn't start skips the chip reply write (lib/chipStats.js). Until 031
+// is applied those columns don't exist and the read fails: it runs again
+// without them, and for the next 10 minutes this instance doesn't ask for
+// them. A thread read without them counts no chip reply. The ownership check
+// is the same either way.
+const THREAD_COLUMNS = "id, user_id, tab, title";
+const CHIP_COLUMNS_RETRY_MS = 10 * 60 * 1000;
+let chipColumnsMissingUntil = 0;
+
+async function loadThread(thread_id, user_id) {
+  const read = (columns) => supabaseAdmin
+    .from("threads")
+    .select(columns)
+    .eq("id", thread_id)
+    .eq("user_id", user_id)
+    .single();
+  if (Date.now() < chipColumnsMissingUntil) return read(THREAD_COLUMNS);
+  const res = await read(`${THREAD_COLUMNS}, started_chip, chip_replied`);
+  if (!res.error) {
+    chipColumnsMissingUntil = 0;
+    return res;
+  }
+  if (!isMissingChipColumn(res.error)) return res;
+  chipColumnsMissingUntil = Date.now() + CHIP_COLUMNS_RETRY_MS;
+  console.warn("thread read without chip columns (migration 031 not applied?):", res.error.message);
+  return read(THREAD_COLUMNS);
+}
+
+function isMissingChipColumn(error) {
+  return error?.code === "42703" || /started_chip|chip_replied/.test(String(error?.message || ""));
 }
