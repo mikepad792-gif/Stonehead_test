@@ -657,6 +657,10 @@ export default function App() {
   // A retry carries photoReadId so it doesn't pay for a second read.
   async function handleSendMessage(text, opts = {}) {
     const photo = opts.photo || null;
+    // The empty screen's chips: { shown: [texts], from?: tapped text }. Only a
+    // new thread's first message has them; they ride on its bubble so a retry
+    // sends them again. chat-send only counts them (lib/chipStats.js).
+    const chips = opts.chips || null;
     if (!text.trim() && !photo) return;
     const tab = opts.tab || activeTab;
     if (photo && tab !== "plant") return;
@@ -666,7 +670,7 @@ export default function App() {
       catch (e) { addToast("couldn't start thread"); return; }
     }
     const tempId = `temp-${Date.now()}`;
-    setMessages((p) => [...p, { id: tempId, role: "user", content: text, created_at: new Date().toISOString(), ...(photo ? { photo: true, photoUrl: photo.previewUrl } : {}) }]);
+    setMessages((p) => [...p, { id: tempId, role: "user", content: text, created_at: new Date().toISOString(), ...(photo ? { photo: true, photoUrl: photo.previewUrl } : {}), ...(chips ? { chips } : {}) }]);
     setLoading(true);
     let photoReadId = photo ? photo.photoReadId || null : null;
     try {
@@ -691,6 +695,7 @@ export default function App() {
         supports_safety_card: true,
         ...(photoReadId ? { photo_read_id: photoReadId } : {}),
         ...(testModels.chat.trim() ? { model: testModels.chat.trim() } : {}),
+        ...(chips ? { shown_chips: chips.shown, ...(chips.from ? { from_chip: chips.from } : {}) } : {}),
       });
       // A blank/whitespace reply must never render as an empty bubble — treat
       // it as a failed send so the user gets the error bubble + retry button.
@@ -1031,10 +1036,10 @@ function ChatWindow() {
     const text = input.trim();
     if (!text && !photo) return;
     if (photo) {
-      handleSendMessage(text, { photo });
+      handleSendMessage(text, { photo, ...chipFields() });
       setPhoto(null); // not revoked: the sent bubble is still showing it
     } else {
-      handleSendMessage(text);
+      handleSendMessage(text, chipFields());
     }
     setInput(""); if (textareaRef.current) textareaRef.current.style.height = "auto";
   }
@@ -1042,6 +1047,16 @@ function ChatWindow() {
   function handleKeyDown(e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSubmit(); } }
   function handleTextareaChange(e) { setInput(e.target.value); const el = e.target; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 130) + "px"; }
   const showSuggestions = messages.length === 0;
+  // The empty screen's chips. Picked once per tab while it shows, so the set
+  // never reshuffles under someone's thumb; a new empty chat gets a new set.
+  const chips = useMemo(() => (showSuggestions ? pickChips(activeTab, loadRecent(activeTab)) : []), [activeTab, showSuggestions]);
+  useEffect(() => { if (chips.length) saveRecent(activeTab, chips.map((c) => c.text)); }, [activeTab, chips]);
+  // They go with the thread's first message, typed or tapped, and a tap says
+  // which one, so chat-send can count them. They never change the reply.
+  function chipFields(tapped) {
+    if (!showSuggestions || !chips.length) return {};
+    return { chips: { shown: chips.map((c) => c.text), ...(tapped ? { from: tapped } : {}) } };
+  }
   // The photo count sits under StoneHead's reply to the MOST RECENT photo only,
   // so an older count is never left on screen to go stale. Plant tab only.
   const latestPhotoReplyIndex = useMemo(() => {
@@ -1075,13 +1090,13 @@ function ChatWindow() {
               <span className="sh-welcome-spark" aria-hidden="true">✦</span>
               <p className="sh-welcome-text">{activeTab === "vibe" ? "hey... pull up a chair. what's on your mind?" : "what's good... ask me anything about the plant. if yours looks off, send me a pic."}</p>
             </div>
-            <SuggestionChips tab={activeTab} onChipClick={(t) => handleSendMessage(t)} />
+            <SuggestionChips chips={chips} onChipClick={(t) => handleSendMessage(t, chipFields(t))} />
           </div>
         )}
         {messages.map((msg, i) => (
           <MessageBubble key={msg.id} message={msg} tab={activeTab}
             photoLine={i === latestPhotoReplyIndex ? photoCountLine(photoQuota) : null}
-            onRetry={msg.isError && !msg.noRetry && messages[i - 1] ? () => handleSendMessage(messages[i - 1].content, msg.retryPhoto ? { photo: msg.retryPhoto } : {}) : null} />
+            onRetry={msg.isError && !msg.noRetry && messages[i - 1] ? () => handleSendMessage(messages[i - 1].content, { ...(msg.retryPhoto ? { photo: msg.retryPhoto } : {}), ...(messages[i - 1].chips ? { chips: messages[i - 1].chips } : {}) }) : null} />
         ))}
         {loading && (
           <div className="sh-typing-row">
@@ -1337,11 +1352,7 @@ function ThumbsDownDialog({ busy, onCancel, onSend }) {
   );
 }
 
-function SuggestionChips({ tab, onChipClick }) {
-  // Picked once per tab while this screen is showing, so the set never
-  // reshuffles under someone's thumb. A new empty chat gets a new set.
-  const chips = useMemo(() => pickChips(tab, loadRecent(tab)), [tab]);
-  useEffect(() => { saveRecent(tab, chips.map((c) => c.text)); }, [tab, chips]);
+function SuggestionChips({ chips, onChipClick }) {
   return (
     <div className="sh-chips-section">
       <span className="sh-chips-label">try asking me about...</span>

@@ -21,6 +21,10 @@
 //   7. The facts block (v2.5 Phase B): current facts reach the prompt, pinned
 //      and explicit first, at most 15, filtered on read, never on a safety
 //      turn, and each one is logged with its fact_id.
+//  10. Suggestion chip counts (migration 031): shown, picked and replied each
+//      count once per thread, a typed message is never picked, text that
+//      isn't in src/chipPool.js is ignored, the prompt and reply don't change,
+//      and the chat keeps working before 031 is applied.
 
 import assert from "node:assert/strict";
 
@@ -58,7 +62,7 @@ function seed() {
       id: ME, daily_message_count: 0, last_message_date: null, is_subscribed: false,
       subscription_expires: null, is_founder: false, age_verified: true, self_reported_age_band: null,
     }],
-    threads: [{ id: THREAD, user_id: ME, tab: "vibe", title: "New chat" }],
+    threads: [{ id: THREAD, user_id: ME, tab: "vibe", title: "New chat", started_chip: null, chip_replied: false }],
     messages: [],
     session_memories: [
       { id: "sm-recent", thread_id: "thread-recent", user_id: ME, summary: RECENT_TEXT, frame_tag: "routine", tab: "vibe", created_at: "2026-10-20T00:00:00Z" },
@@ -74,7 +78,7 @@ function seed() {
 let nextId = 1;
 function query(table) {
   const filters = [];
-  let op = "select", payload = null, order = null, limit = null;
+  let op = "select", payload = null, order = null, limit = null, selected = false;
   const all = () => db[table] || (db[table] = []);
   const rows = () => all().filter((r) => filters.every((f) => f(r)));
   const run = () => {
@@ -85,7 +89,11 @@ function query(table) {
       all().push(...list);
       return { data: list, error: null };
     }
-    if (op === "update") { rows().forEach((r) => Object.assign(r, payload)); return { data: null, error: null }; }
+    if (op === "update") {
+      const hit = rows();
+      hit.forEach((r) => Object.assign(r, payload));
+      return { data: selected ? hit.map((r) => ({ ...r })) : null, error: null };
+    }
     if (op === "upsert") { all().push({ ...payload }); return { data: null, error: null }; }
     if (op === "delete") { db[table] = all().filter((r) => !filters.every((f) => f(r))); return { data: null, error: null }; }
     let out = rows().map((r) => ({ ...r }));
@@ -103,13 +111,15 @@ function query(table) {
         case "neq": return (c, v) => { filters.push((r) => r[c] !== v); return b; };
         case "in": return (c, vs) => { filters.push((r) => vs.includes(r[c])); return b; };
         case "is": return (c, v) => { filters.push((r) => (r[c] ?? null) === v); return b; };
+        case "not": return (c, o, v) => { if (o === "is") filters.push((r) => (r[c] ?? null) !== v); return b; };
+        case "select": return () => { selected = true; return b; };
         case "order": return (col, o = {}) => { order = { col, asc: o.ascending !== false }; return b; };
         case "limit": return (n) => { limit = n; return b; };
         case "insert": return (p) => { op = "insert"; payload = p; return b; };
         case "update": return (p) => { op = "update"; payload = p; return b; };
         case "upsert": return (p) => { op = "upsert"; payload = p; return b; };
         case "delete": return () => { op = "delete"; return b; };
-        default: return () => b; // select, is, gte, not, ... : no-op filters
+        default: return () => b; // gte, lte, ... : no-op filters
       }
     },
   });
@@ -125,8 +135,23 @@ supabaseAdmin.rpc = async (fn, args) => {
     if (rpcMatches === "error") return { data: null, error: { message: "function match_memories does not exist" } };
     return { data: rpcMatches, error: null };
   }
+  if (fn === "bump_chip") return bumpChip(args);
   return { data: null, error: null };
 };
+// bump_chip (031): one row per Pacific day, tab and chip. chipSchema false
+// plays a database 031 hasn't reached.
+let chipSchema = true;
+function bumpChip({ p_tab, p_chip, p_field }) {
+  if (!chipSchema) {
+    return { data: null, error: { code: "PGRST202", message: "Could not find the function public.bump_chip(p_chip, p_field, p_tab) in the schema cache" } };
+  }
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const stats = db.chip_stats || (db.chip_stats = []);
+  let row = stats.find((r) => r.day === day && r.tab === p_tab && r.chip === p_chip);
+  if (!row) stats.push(row = { day, tab: p_tab, chip: p_chip, shown: 0, picked: 0, replied: 0 });
+  row[p_field]++;
+  return { data: null, error: null };
+}
 supabase.auth.getUser = async (token) =>
   token === "me-token"
     ? { data: { user: { id: ME } }, error: null }
@@ -544,6 +569,191 @@ await check("strain pipeline: \"growing blue dream\" routes to the grow path, wi
   assert.equal(status, 200);
   const u = lastUser(modelCalls[0]);
   assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("STRAIN LOOKUP: MISS"), u.slice(0, 200));
+});
+
+// ── 10. Suggestion chip counts (migration 031) ──────────────────────
+// What the app sends: the empty screen's chips with a new thread's first
+// message, and from_chip when that message was a tapped chip.
+const { VIBE: VIBE_CHIPS, PLANT: PLANT_CHIPS } = await import("../src/chipPool.js");
+const SHOWN = VIBE_CHIPS.slice(0, 4).map((c) => c.text);
+const PLANT_SHOWN = Object.values(PLANT_CHIPS).map((group) => group.items[1]);
+const TAPPED = SHOWN[1];
+const FOLLOW_UP = "honestly yeah, i fell into one about deep sea fish last night";
+const thisThread = () => db.threads.find((t) => t.id === THREAD);
+const chipCount = (field, chip, tab = "vibe") =>
+  (db.chip_stats || []).filter((r) => r.tab === tab && r.chip === chip).reduce((n, r) => n + r[field], 0);
+const chipTotals = () => (db.chip_stats || []).reduce((t, r) => ({
+  rows: t.rows + 1, shown: t.shown + r.shown, picked: t.picked + r.picked, replied: t.replied + r.replied,
+}), { rows: 0, shown: 0, picked: 0, replied: 0 });
+const bumps = () => rpcCalls.filter((c) => c.fn === "bump_chip").map((c) => c.args);
+async function sendChips(message, extra = {}, tab = "vibe") {
+  thisThread().tab = tab;
+  const res = await handler({
+    httpMethod: "POST",
+    headers: { authorization: "Bearer me-token" },
+    body: JSON.stringify({ message, thread_id: THREAD, tab, supports_safety_card: true, ...extra }),
+  });
+  return { status: res.statusCode, body: JSON.parse(res.body) };
+}
+
+await check("chips shown: the first message counts each chip that was on the empty screen, once per thread", async () => {
+  const { status } = await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN });
+  assert.equal(status, 200);
+  assert.deepEqual(SHOWN.map((c) => chipCount("shown", c)), [1, 1, 1, 1]);
+  await sendChips(FOLLOW_UP, { shown_chips: SHOWN });
+  assert.deepEqual(SHOWN.map((c) => chipCount("shown", c)), [1, 1, 1, 1], "counted again on a later message");
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 0, replied: 0 });
+});
+
+await check("chips picked: a tapped chip counts once and is kept on the thread", async () => {
+  await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  assert.equal(chipCount("picked", TAPPED), 1);
+  assert.equal(thisThread().started_chip, TAPPED);
+  assert.equal(thisThread().chip_replied, false);
+  await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED }); // the same chip text again, later in the thread
+  assert.equal(chipCount("picked", TAPPED), 1, "picked twice in one thread");
+  assert.deepEqual(SHOWN.map((c) => chipCount("shown", c)), [1, 1, 1, 1]);
+});
+
+await check("chips replied: the next message in a chip's thread counts once", async () => {
+  await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  assert.equal(chipCount("replied", TAPPED), 0, "the chip message itself counted as a reply");
+  await sendChips(FOLLOW_UP);
+  assert.equal(chipCount("replied", TAPPED), 1);
+  assert.equal(thisThread().chip_replied, true);
+  await sendChips("and the anglerfish thing is wild");
+  assert.equal(chipCount("replied", TAPPED), 1, "replied twice in one thread");
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 1 });
+});
+
+await check("chips: a typed first message is never picked, and its thread never counts a reply", async () => {
+  await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN });
+  await sendChips(FOLLOW_UP);
+  assert.equal(thisThread().started_chip, null);
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 0, replied: 0 });
+  // A from_chip that isn't the message (a typed message, whatever the client says) isn't a pick either.
+  seed();
+  await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN, from_chip: TAPPED });
+  await sendChips(FOLLOW_UP);
+  assert.equal(thisThread().started_chip, null);
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 0, replied: 0 });
+  // Typing a chip's exact words without tapping it isn't a pick.
+  seed();
+  await sendChips(TAPPED, { shown_chips: SHOWN });
+  assert.equal(chipCount("picked", TAPPED), 0);
+});
+
+await check("chips: text that isn't in src/chipPool.js is ignored and makes no rows", async () => {
+  const { status } = await sendChips("tell me something wild", {
+    shown_chips: ["tell me something wild", `${SHOWN[0]} `, SHOWN[0].toUpperCase(), "<script>x</script>", 42, null, { text: SHOWN[0] }, "x".repeat(5000)],
+    from_chip: "tell me something wild",
+  });
+  assert.equal(status, 200);
+  assert.deepEqual(chipTotals(), { rows: 0, shown: 0, picked: 0, replied: 0 });
+  assert.equal(bumps().length, 0, "bump_chip was called");
+  assert.equal(thisThread().started_chip, null);
+  // Not a list, or not a string: ignored, and the message still goes through.
+  seed();
+  const odd = await sendChips(ORDINARY_TEXT, { shown_chips: SHOWN[0], from_chip: ["x"] });
+  assert.equal(odd.status, 200);
+  assert.equal(chipTotals().rows, 0);
+});
+
+await check("chips: each tab counts only its own chips", async () => {
+  // Plant chips on the vibe tab.
+  await sendChips(PLANT_SHOWN[1], { shown_chips: PLANT_SHOWN, from_chip: PLANT_SHOWN[1] }, "vibe");
+  assert.equal(chipTotals().rows, 0);
+  // On the plant tab they count, and vibe chips there don't.
+  seed();
+  const { status } = await sendChips(PLANT_SHOWN[1], { shown_chips: [...PLANT_SHOWN, SHOWN[0]], from_chip: PLANT_SHOWN[1] }, "plant");
+  assert.equal(status, 200);
+  assert.deepEqual(PLANT_SHOWN.map((c) => chipCount("shown", c, "plant")), [1, 1, 1, 1]);
+  assert.equal(chipCount("picked", PLANT_SHOWN[1], "plant"), 1);
+  assert.equal(chipCount("shown", SHOWN[0], "plant") + chipCount("shown", SHOWN[0]), 0);
+  await sendChips("it's a photoperiod, week 3 of veg", {}, "plant");
+  assert.equal(chipCount("replied", PLANT_SHOWN[1], "plant"), 1);
+});
+
+await check("chips: no more than the empty screen shows", async () => {
+  await sendChips(ORDINARY_TEXT, { shown_chips: [...SHOWN, ...VIBE_CHIPS.slice(4, 20).map((c) => c.text), SHOWN[0]] });
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 0, replied: 0 });
+  assert.deepEqual(SHOWN.map((c) => chipCount("shown", c)), [1, 1, 1, 1]);
+});
+
+await check("chips: the prompt and the reply are the same with or without them", async () => {
+  const plain = await sendChips(TAPPED);
+  const plainCall = modelCalls[0];
+  seed(); modelCalls = [];
+  const tapped = await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  assert.deepEqual(modelCalls[0], plainCall);
+  assert.equal(tapped.body.reply, plain.body.reply);
+  assert.ok(!JSON.stringify(modelCalls[0]).includes("chip"), "chip wording reached the model");
+});
+
+await check("chips: a failed send counts nothing, and its retry counts once", async () => {
+  mode = "http500";
+  const failedSend = await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  assert.equal(failedSend.status, 502);
+  assert.equal(chipTotals().rows, 0);
+  mode = "ok";
+  await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 0 });
+});
+
+await check("chips: nothing counts on a safety turn", async () => {
+  await sendChips(CRISIS_TEXT, { shown_chips: SHOWN });
+  assert.equal(chipTotals().rows, 0, "shown counted on a crisis turn");
+  seed();
+  await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+  await sendChips(CRISIS_TEXT);
+  assert.equal(chipCount("replied", TAPPED), 0, "a crisis turn counted as a reply");
+  assert.equal(thisThread().chip_replied, false);
+});
+
+// Last in this file: it turns the clock 11 minutes ahead to end the skip.
+await check("chips before migration 031: the chat works, counts are skipped for 10 minutes, then tried again", async () => {
+  const realFrom = supabaseAdmin.from;
+  const realNow = Date.now;
+  let chipWrites = 0;
+  supabaseAdmin.from = (t) => {
+    const b = realFrom(t);
+    if (t !== "threads") return b;
+    return new Proxy(b, {
+      get(target, prop) {
+        if (prop !== "update") return target[prop];
+        return (patch) => {
+          if (!patch || !("started_chip" in patch || "chip_replied" in patch)) return target.update(patch);
+          chipWrites++;
+          if (chipSchema) return target.update(patch);
+          const fail = { data: null, error: { code: "PGRST204", message: "Could not find the 'started_chip' column of 'threads' in the schema cache" } };
+          const chain = new Proxy({}, { get: (_t, k) => (k === "then" ? (r) => r(fail) : () => chain) });
+          return chain;
+        };
+      },
+    });
+  };
+  chipSchema = false;
+  try {
+    const first = await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(db.messages.length, 2, "the turn wasn't saved");
+    assert.equal(bumps().length, 4, `bump_chip attempts: ${bumps().length}`); // the four shown, at once; the pick's write failed first
+    assert.equal(chipWrites, 1);
+    rpcCalls = []; chipWrites = 0;
+    const second = await sendChips(FOLLOW_UP);
+    assert.equal(second.status, 200);
+    assert.equal(bumps().length + chipWrites, 0, "tried again inside 10 minutes");
+    // 031 applied, 11 minutes on: counted again.
+    chipSchema = true;
+    Date.now = () => realNow() + 11 * 60 * 1000;
+    seed();
+    await sendChips(TAPPED, { shown_chips: SHOWN, from_chip: TAPPED });
+    assert.deepEqual(chipTotals(), { rows: 4, shown: 4, picked: 1, replied: 0 });
+  } finally {
+    supabaseAdmin.from = realFrom;
+    Date.now = realNow;
+    chipSchema = true;
+  }
 });
 
 if (failures.length) {
