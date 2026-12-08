@@ -1,6 +1,9 @@
 // api/memory-segment-background.js
 // POST /.netlify/functions/memory-segment-background  (internal only)
-// Body: { thread_ids: [uuid, ...] } from api/memory-sweep.js.
+// Body: { thread_ids: [uuid, ...], mode?: "due" | "entry" }
+//   from api/memory-sweep.js (due), and from api/chat-send.js right after a
+//   safety turn (entry: cut the segment before the crisis span and leave the
+//   span open until it releases; lib/safetySpan.js).
 // Writes each thread's open segment (lib/segmentMemory.js). Background
 // function: the caller gets a 202, the work gets 15 minutes. At-least-once
 // delivery is safe because save_segment() claims each segment once.
@@ -25,11 +28,13 @@ export async function handler(event) {
   const ids = Array.isArray(body.thread_ids) ? body.thread_ids.filter((x) => typeof x === "string").slice(0, MAX_THREADS) : [];
   if (ids.length === 0) return errorResponse(400, "thread_ids is required");
 
+  const mode = body.mode === "entry" ? "entry" : "due";
+
   const statuses = [];
   for (const threadId of ids) {
-    const r = await writeSegment({ threadId });
-    statuses.push(r.status);
+    const r = await writeSegment({ threadId, mode });
+    statuses.push(r.pieces.length > 1 ? r.pieces.map((p) => p.status).join("+") : r.status);
   }
-  console.log("memory segments:", JSON.stringify(statuses));
+  console.log("memory segments:", JSON.stringify({ mode, statuses }));
   return jsonResponse(200, { ok: true });
 }

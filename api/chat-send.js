@@ -68,6 +68,7 @@ import { detectAge, blocksCannabis, belowFloor, UNDER_13_REPLY } from "../lib/ag
 import { MINOR_PROMPT, MINOR_CRISIS_NOTE, MINOR_SUBSTANCE_NUDGE } from "../prompts/minor.js";
 import { buildCrisisPrompt } from "../prompts/crisis.js";
 import { buildSafetyCard, appendCardFallback } from "../lib/safetyCard.js";
+import { safetyLabels } from "../lib/safetySpan.js";
 import { CHARACTER_CORE } from "../prompts/character.js";
 import {
   retrieveCultivation,
@@ -434,6 +435,15 @@ export async function handler(event) {
       crisis.tier >= 1 ? "crisis"
       : substanceHit.tier >= 1 ? "substance"
       : null;
+
+    // ── Safety labels (migration 030) ─────────────────────────────────
+    // Stored on this turn and on the reply: the crisis tier and where the
+    // post-crisis window stands ('crisis' tier 2, 'checkin' tier 1,
+    // 'post_crisis' on the turn it releases). The segment writer reads them
+    // to leave out only the crisis span (lib/safetySpan.js). Never shown in
+    // the app, never sent to the model: the history above selects named
+    // columns, and threads-messages does too.
+    const labels = safetyLabels(crisis);
 
     // The card attaches on every assistant message while the state is active,
     // not only the triggering turn — that is what makes it a floor rather than
@@ -1043,19 +1053,15 @@ export async function handler(event) {
     // ── Store user message ────────────────────────────────────────────
     // content = what the user sees (raw message)
     // content_augmented = message + strain/philosophy context (plant tab)
-    const { data: userRow, error: userInsertError } = await supabaseAdmin
-      .from("messages")
-      .insert({
-        thread_id,
-        role: "user",
-        content: userContent,
-        content_augmented: content_augmented || null,
-        tokens_in: 0,
-        tokens_out: 0,
-        app_version: APP_VERSION,
-      })
-      .select("id")
-      .single();
+    const { data: userRow, error: userInsertError } = await insertMessage({
+      thread_id,
+      role: "user",
+      content: userContent,
+      content_augmented: content_augmented || null,
+      tokens_in: 0,
+      tokens_out: 0,
+      app_version: APP_VERSION,
+    }, labels);
     if (userInsertError) {
       console.error("user message insert failed:", userInsertError.message);
     }
@@ -1071,19 +1077,15 @@ export async function handler(event) {
     // Stays sequential after the user-message insert (created_at order is
     // what threads read back by). The id comes back so the reply can be
     // rated before any reload.
-    const { data: assistantRow, error: assistantInsertError } = await supabaseAdmin
-      .from("messages")
-      .insert({
-        thread_id,
-        role: "assistant",
-        content: reply,
-        content_augmented: null,
-        tokens_in,
-        tokens_out,
-        app_version: APP_VERSION,
-      })
-      .select("id")
-      .single();
+    const { data: assistantRow, error: assistantInsertError } = await insertMessage({
+      thread_id,
+      role: "assistant",
+      content: reply,
+      content_augmented: null,
+      tokens_in,
+      tokens_out,
+      app_version: APP_VERSION,
+    }, labels);
     if (assistantInsertError) {
       console.error("assistant message insert failed:", assistantInsertError.message);
     }
@@ -1177,6 +1179,31 @@ export async function handler(event) {
           })
         : null,
 
+      // ── Memory: cut before the crisis span (lib/safetySpan.js) ───────
+      // Postwork doesn't run on a safety turn, so this hands the thread to
+      // memory-segment-background in entry mode: it summarizes the stretch
+      // before this turn's lead-up and leaves the span open until the
+      // post-crisis window releases (postwork closes it on that turn). Capped
+      // at 2 seconds: the reply must not wait on it. If it misses, the next
+      // postwork or the sweep does the same cut.
+      safetyMode
+        ? fetch(`${process.env.URL}/.netlify/functions/memory-segment-background`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-internal-secret": process.env.INTERNAL_TASK_SECRET,
+            },
+            body: JSON.stringify({ thread_ids: [thread_id], mode: "entry" }),
+            signal: AbortSignal.timeout(2000),
+          }).then((res) => {
+            if (res.status !== 202) {
+              console.error("memory entry invoke unexpected status:", JSON.stringify({ status: res.status }));
+            }
+          }).catch((e) => {
+            console.error("memory entry invoke failed (non-blocking):", e.message);
+          })
+        : null,
+
       !safetyMode
         ? supabaseAdmin
             .from("users")
@@ -1250,6 +1277,30 @@ export async function handler(event) {
     console.error("chat/send error:", err);
     return errorResponse(500, "Internal server error");
   }
+}
+
+// ─── Storing a message ──────────────────────────────────────────────
+// The safety labels ride on both messages of a turn. Until migration 030 is
+// applied the columns don't exist: the insert is retried without them, and
+// for the next 10 minutes this instance doesn't send them. Unlabeled messages
+// keep the old memory rule (a segment with a crisis reply closes empty).
+const LABELS_RETRY_MS = 10 * 60 * 1000;
+let labelsMissingUntil = 0;
+
+async function insertMessage(row, labels) {
+  const insert = (r) => supabaseAdmin.from("messages").insert(r).select("id").single();
+  if (!labels || Date.now() < labelsMissingUntil) return insert(row);
+  const res = await insert({ ...row, ...labels });
+  if (res.error && isMissingLabelColumn(res.error)) {
+    labelsMissingUntil = Date.now() + LABELS_RETRY_MS;
+    console.warn("message saved without safety labels (migration 030 not applied?):", res.error.message);
+    return insert(row);
+  }
+  return res;
+}
+
+function isMissingLabelColumn(error) {
+  return /safety_(?:tier|mode)/.test(String(error?.message || "")) || error?.code === "PGRST204" || error?.code === "42703";
 }
 
 // ── Chat completion call (shared by first attempt + blank retry) ───
