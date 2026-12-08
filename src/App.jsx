@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, createContext, useCo
 import { pickChips, loadRecent, saveRecent } from "./chipPool.js";
 import { APP_VERSION } from "./version.js";
 import { AVATARS, AVATAR_PATH } from "./avatars.js";
+import { NOTICE_ID, NOTICE_COPY, NOTIFY_SETTING_LABEL } from "./notice.js";
 
 const API_BASE = "";
 
@@ -400,6 +401,8 @@ export default function App() {
   // an older version. The server decides (profile-get compares against
   // TOS_VERSION); the client only renders.
   const [tosPending, setTosPending] = useState(false);
+  // The one-time notice is waiting on a save (both buttons off meanwhile).
+  const [noticeBusy, setNoticeBusy] = useState(false);
   // Home-screen app: whether there's a way to install, the iOS steps sheet,
   // and the one-time banner ("unseen" -> "showing" -> "done").
   const [canInstall, setCanInstall] = useState(() => installAvailable());
@@ -576,7 +579,7 @@ export default function App() {
     if (rolloverOkForThread(threadId)) { onOkay(); return; }
     setRolloverAsk({ remaining, threadId, onOkay });
   }
-  // The two profile toggles. Optimistic, reverted if the save fails.
+  // The profile toggles and the avatar. Optimistic, reverted if the save fails.
   async function saveSetting(field, value) {
     const before = profile ? profile[field] : undefined;
     setProfile((p) => (p ? { ...p, [field]: value } : p));
@@ -615,6 +618,22 @@ export default function App() {
   async function handleAcceptTos() {
     await apiPost("/api/profile/accept-tos", {});
     setTosPending(false);
+  }
+  // The one-time notice (src/notice.js). The answer is kept on the account
+  // (users.notice_seen), so the card doesn't come back after a reload or on
+  // another device. Either button answers it; only "yes" opts in. If the save
+  // fails, the card stays.
+  async function answerNotice(emailMe) {
+    setNoticeBusy(true);
+    try {
+      await apiPost("/api/profile/settings", emailMe ? { notice_seen: NOTICE_ID, notify_updates: true } : { notice_seen: NOTICE_ID });
+      setProfile((p) => (p ? { ...p, notice_pending: false, ...(emailMe ? { notify_updates: true } : {}) } : p));
+      if (emailMe) addToast(NOTICE_COPY.thanks);
+    } catch (e) {
+      addToast("couldn't save that. try again");
+    } finally {
+      setNoticeBusy(false);
+    }
   }
   async function handleSwitchTab(tab) {
     if (tab === "plant" && user && !user.age_verified) { setAgeGateFor("plant"); setShowAgeGate(true); return; }
@@ -780,6 +799,10 @@ export default function App() {
     setPromoSheet({ prefill: code });
   }, [user, discordSheet]);
   function openPromo() { setPromoSheet({ prefill: "" }); }
+  // Not while the terms modal is up: that one comes first.
+  const noticeCard = profile?.notice_pending === true && !tosPending
+    ? <NoticeCard busy={noticeBusy} onAnswer={answerNotice} />
+    : null;
 
   const ctx = { testModels, setTestModel, openPromo, photoQuota, askRollover, saveSetting, setProfile, canInstall, handleInstall, showInstallBanner, dismissInstallBanner, user, activeTab, view, setView, threads, activeThreadId, messages, usageRemaining, loading, profile, showProfile, showSubscription, showAgeGate, sidebarOpen, setShowProfile, setShowSubscription, setSidebarOpen, handleLogin, handleRegister, handleLogout, handleAccountDeleted, handleRate, handleSwitchTab, handleAgeVerify, dismissAgeGate, openAvatarAgeGate, handleNewThread, handleSelectThread, handleSendMessage, handleHandoffClick, handleToggleData, handleDeleteThread, handleRenameThread, loadProfile, authView, setAuthView, addToast, setShowAgeGate, handleForgotPassword, handleResetPassword, tosPending, handleAcceptTos, photosRemaining, loadingNote };
 
@@ -832,10 +855,14 @@ export default function App() {
               </div>
             </header>
             {view === "memory" ? (
-              <MemoryPage />
+              <>
+                {noticeCard}
+                <MemoryPage />
+              </>
             ) : (
               <>
                 <div className="sh-tab-bar"><TabSwitcher /></div>
+                {noticeCard}
                 <ChatWindow />
               </>
             )}
@@ -843,6 +870,23 @@ export default function App() {
         </div>
       </div>
     </AppContext.Provider>
+  );
+}
+
+// The one-time notice (src/notice.js). Not a modal: it floats over the top of
+// the chat, which keeps working underneath, and goes away once it's answered.
+function NoticeCard({ busy, onAnswer }) {
+  return (
+    <div className="sh-notice-anchor">
+      <section className="sh-notice" aria-label="heads up">
+        <p className="sh-notice-text">{NOTICE_COPY.text}</p>
+        <p className="sh-notice-question">{NOTICE_COPY.question}</p>
+        <div className="sh-notice-actions">
+          <button type="button" className="sh-notice-yes" onClick={() => onAnswer(true)} disabled={busy}>{NOTICE_COPY.yes}</button>
+          <button type="button" className="sh-notice-no" onClick={() => onAnswer(false)} disabled={busy}>{NOTICE_COPY.no}</button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -1593,6 +1637,15 @@ function ProfilePage() {
           <input type="checkbox" role="switch" checked={!profile?.skip_training_prompt}
             onChange={(e) => saveSetting("skip_training_prompt", !e.target.checked)} />
         </label>
+        {/* Update emails (migration 032). profile-get sends null without
+            032, and then there's no switch. */}
+        {typeof profile?.notify_updates === "boolean" && (
+          <label className="sh-setting">
+            <span>{NOTIFY_SETTING_LABEL}</span>
+            <input type="checkbox" role="switch" checked={profile.notify_updates}
+              onChange={(e) => saveSetting("notify_updates", e.target.checked)} />
+          </label>
+        )}
       </div>
       {profile?.test_models && <TestModelsSection defaults={profile.test_models} />}
       <div className="sh-profile-actions">

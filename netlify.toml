@@ -258,10 +258,19 @@
   to = "/.netlify/functions/stripe-webhook"
   status = 200
 
-# Profile toggles (warn before rollover, ask before sharing for training).
+# Profile toggles (warn before rollover, ask before sharing for training,
+# update emails) and the answer to the one-time notice (migration 032).
 [[redirects]]
   from = "/api/profile/settings"
   to = "/.netlify/functions/profile-settings"
+  status = 200
+
+# The unsubscribe link in update emails (migration 032). No login: the signed
+# token is the permission. The sender, updates-send, has no route here and no
+# schedule: it's called by hand at /.netlify/functions/updates-send.
+[[redirects]]
+  from = "/api/updates/unsubscribe"
+  to = "/.netlify/functions/updates-unsubscribe"
   status = 200
 
 # New (Phase 2 — session memory):

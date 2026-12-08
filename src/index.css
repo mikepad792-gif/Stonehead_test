@@ -651,6 +651,28 @@ button.sh-profile-avatar .sh-avatar-face { border-radius: 50%; }
 }
 .sh-install-banner-close:hover { color: var(--text-primary); }
 
+/* ── One-time notice (src/notice.js) ─────────── */
+/* The anchor takes no space, so the card floats over the top of the chat and
+   the chat keeps working under it. Above the messages, below the sidebar (100)
+   and every modal (200 and up). */
+.sh-notice-anchor { position: relative; height: 0; z-index: 50; }
+.sh-notice {
+  position: absolute; top: 10px; left: 12px; right: 12px; max-width: 480px; margin: 0 auto;
+  padding: 14px 16px; border-radius: var(--radius);
+  background: var(--bg-surface-raised); border: 1px solid var(--border-default);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.sh-notice-text { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text-primary); }
+.sh-notice-question { margin: 10px 0 0; font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--text-primary); }
+.sh-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sh-notice-yes, .sh-notice-no {
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600; padding: 7px 14px; border-radius: 999px; cursor: pointer;
+}
+.sh-notice-yes { background: var(--green-primary); color: var(--text-primary); border: none; }
+.sh-notice-no { background: none; color: var(--text-secondary); border: 1px solid var(--border-default); }
+.sh-notice-no:hover { color: var(--text-primary); }
+.sh-notice-yes:disabled, .sh-notice-no:disabled { opacity: 0.6; cursor: default; }
+
 /* ── Memory page ────────────────────────────── */
 .sh-memory-page { flex: 1; overflow-y: auto; padding: 20px 16px 40px; }
 .sh-memory-intro { margin-bottom: 22px; }
