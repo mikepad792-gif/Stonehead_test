@@ -21,6 +21,13 @@
 //   7. The facts block (v2.5 Phase B): current facts reach the prompt, pinned
 //      and explicit first, at most 15, filtered on read, never on a safety
 //      turn, and each one is logged with its fact_id.
+//   8. The plant tab's strain lookup, end to end: everyday messages get no
+//      strain card, a strain question gets the right first card in the lookup
+//      framing, and a grow question gets neither a card nor a false miss.
+//   9. Safety labels (migration 030): both messages of a turn carry the crisis
+//      tier and window state, never reach the model, and a turn is still saved
+//      when the columns don't exist yet. A safety turn hands the thread to
+//      memory-segment-background in entry mode instead of running postwork.
 //  10. Suggestion chip counts (migration 031): shown, picked and replied each
 //      count once per thread, a typed message is never picked, text that
 //      isn't in src/chipPool.js is ignored, the prompt and reply don't change,
@@ -161,9 +168,13 @@ supabase.auth.getUser = async (token) =>
 // mode: "ok" | "http500" | "http402" | "throw" | "hang"
 let mode = "ok";
 let modelCalls = [];
+let internalCalls = []; // the background functions chat-send hands work to
 // Left in place to the end: nothing in this file may reach the network.
 globalThis.fetch = async (url, init = {}) => {
-  if (String(url).startsWith(process.env.URL)) return new Response("{}", { status: 202 });
+  if (String(url).startsWith(process.env.URL)) {
+    internalCalls.push({ fn: String(url).split("/").pop(), body: JSON.parse(init.body || "{}") });
+    return new Response("{}", { status: 202 });
+  }
   modelCalls.push(JSON.parse(init.body));
   if (mode === "throw") throw new Error("network down");
   if (mode === "hang") {
@@ -194,7 +205,7 @@ let passed = 0;
 const failures = [];
 const quiet = ["log", "warn", "error"].map((k) => [k, console[k]]);
 async function check(name, fn) {
-  seed(); modelCalls = []; mode = "ok"; rpcMatches = []; rpcCalls = [];
+  seed(); modelCalls = []; mode = "ok"; rpcMatches = []; rpcCalls = []; internalCalls = [];
   quiet.forEach(([k]) => { console[k] = () => {}; });
   try { await fn(); passed++; }
   catch (e) { failures.push(`  FAIL ${name}\n       ${String(e.message).split("\n")[0]}`); }
@@ -569,6 +580,103 @@ await check("strain pipeline: \"growing blue dream\" routes to the grow path, wi
   assert.equal(status, 200);
   const u = lastUser(modelCalls[0]);
   assert.ok(!u.includes("[STRAIN LOOKUP RESULTS") && !u.includes("STRAIN LOOKUP: MISS"), u.slice(0, 200));
+});
+
+// ── 9. Safety labels (migration 030) and the memory entry cut ─────────
+const TIER1_TEXT = "honestly i don't want to be here anymore"; // tier 1: StoneHead asks first
+const RELEASE_TEXT = "my sister came by with tacos, we're gonna put on a movie. any comedy you'd pick?";
+const labelsOf = (role) => db.messages.filter((m) => m.role === role).map((m) => [m.safety_tier, m.safety_mode]);
+
+await check("labels: a crisis turn and its reply store tier 2, 'crisis'", async () => {
+  await send(CRISIS_TEXT);
+  assert.deepEqual(labelsOf("user"), [[2, "crisis"]]);
+  assert.deepEqual(labelsOf("assistant"), [[2, "crisis"]]);
+});
+
+await check("labels: a tier-1 turn and its reply store 'checkin'", async () => {
+  await send(TIER1_TEXT);
+  assert.deepEqual([...labelsOf("user"), ...labelsOf("assistant")], [[1, "checkin"], [1, "checkin"]]);
+});
+
+await check("labels: an ordinary turn stores tier 0 and no mode", async () => {
+  await send(ORDINARY_TEXT);
+  assert.deepEqual([...labelsOf("user"), ...labelsOf("assistant")], [[0, null], [0, null]]);
+});
+
+await check("labels: the turn the post-crisis window releases on stores 'post_crisis'", async () => {
+  db.messages.push(
+    { id: "h1", thread_id: THREAD, role: "user", content: TIER1_TEXT, created_at: "2026-12-01T10:00:00Z", safety_tier: 1, safety_mode: "checkin" },
+    { id: "h2", thread_id: THREAD, role: "assistant", content: "wait, say that again for me. which kind are we talking about?", created_at: "2026-12-01T10:00:05Z", safety_tier: 1, safety_mode: "checkin" },
+  );
+  const { status } = await send(RELEASE_TEXT);
+  assert.equal(status, 200);
+  const fresh = db.messages.filter((m) => !["h1", "h2"].includes(m.id));
+  assert.deepEqual(fresh.map((m) => [m.role, m.safety_tier, m.safety_mode]),
+    [["user", 0, "post_crisis"], ["assistant", 0, "post_crisis"]]);
+});
+
+await check("labels: never sent to the model", async () => {
+  await send(CRISIS_TEXT);
+  modelCalls = [];
+  await send(ORDINARY_TEXT);
+  const msgs = modelCalls[0].messages;
+  assert.ok(msgs.length >= 3, "history missing");
+  assert.ok(msgs.every((m) => Object.keys(m).every((k) => k === "role" || k === "content")), "a field besides role and content");
+  assert.ok(!JSON.stringify(msgs).includes("safety_"), "a label reached the model");
+});
+
+await check("labels: never shown in the app (threads-messages selects named columns)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../api/threads-messages.js", import.meta.url), "utf8");
+  const sel = src.match(/from\("messages"\)\s*\.select\("([^"]+)"\)/);
+  assert.ok(sel && !sel[1].includes("*") && !sel[1].includes("safety_"), sel ? sel[1] : "select not found");
+});
+
+await check("memory entry: a safety turn hands the thread to memory-segment-background in entry mode", async () => {
+  await send(CRISIS_TEXT);
+  assert.deepEqual(internalCalls.map((c) => c.fn), ["memory-segment-background"]);
+  assert.deepEqual(internalCalls[0].body, { thread_ids: [THREAD], mode: "entry" });
+});
+
+await check("memory entry: an ordinary turn runs postwork, not the entry cut", async () => {
+  await send(ORDINARY_TEXT);
+  assert.deepEqual(internalCalls.map((c) => c.fn), ["chat-postwork-background"]);
+});
+
+// Last in this file: after it, this instance stops sending labels for 10 minutes.
+await check("labels: before migration 030 the turn is still saved, without them", async () => {
+  const realFrom = supabaseAdmin.from;
+  let tries = 0;
+  supabaseAdmin.from = (t) => {
+    const b = realFrom(t);
+    if (t !== "messages") return b;
+    const insert = b.insert;
+    return new Proxy(b, {
+      get(target, prop) {
+        if (prop !== "insert") return target[prop];
+        return (row) => {
+          tries++;
+          if (row && "safety_tier" in row) {
+            const fail = { data: null, error: { code: "PGRST204", message: "Could not find the 'safety_tier' column of 'messages' in the schema cache" } };
+            const chain = { select: () => chain, single: async () => fail, then: (r) => r(fail) };
+            return chain;
+          }
+          return insert(row);
+        };
+      },
+    });
+  };
+  try {
+    const { status, body } = await send(CRISIS_TEXT);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(db.messages.map((m) => [m.role, m.safety_tier ?? null]), [["user", null], ["assistant", null]]);
+    assert.equal(tries, 3, `insert attempts: ${tries}`); // the user turn twice, then the reply without trying labels
+    tries = 0;
+    await send(ORDINARY_TEXT);
+    assert.equal(tries, 2, "labels tried again right away");
+  } finally {
+    supabaseAdmin.from = realFrom;
+  }
 });
 
 // ── 10. Suggestion chip counts (migration 031) ──────────────────────
