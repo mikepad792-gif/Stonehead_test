@@ -735,7 +735,7 @@ ok(checkChange({ op: "set", key: "pets.rex", value: "A dog", sources: ["S1"] }, 
 process.env.URL = "https://site.test";
 process.env.INTERNAL_TASK_SECRET = "s3cret";
 const { detectCrisis } = await import("../../../lib/crisisDetect.js");
-const { safetyLabels, planSpans, declinesCheckin } = await import("../../../lib/safetySpan.js");
+const { safetyLabels, planSpans, saysOkay } = await import("../../../lib/safetySpan.js");
 const { isSafetyTurn } = await import("../../../lib/sessionMemory.js");
 const { memoryLeakReasons } = await import("../../../lib/memoryFilter.js");
 const logLines = [];
@@ -1039,10 +1039,10 @@ for (const [name, list] of [["Nov 30 (a7e0c774)", NOV30], ["Dec 5 (19c23951)", D
   const substance = base({ 6: { content: "i took like 10 xanax" } });
   const c = planSpans(substance, { isSafetyTurn, final: true });
   ok(c.spans.length === 1 && c.spans[0].start === 0 && c.spans[0].end === 9, "a substance turn (text check only) is a span too", JSON.stringify(c.spans));
-  ok(declinesCheckin("nah, i'm not in that kind of place, just worn down. appreciate you checking.") &&
-     !declinesCheckin("yeah kinda, it's been a rough few weeks") && !declinesCheckin("thanks for asking. it's been really bad") &&
-     !declinesCheckin("i'm okay i guess") && !declinesCheckin("nah i'm good but sometimes i wonder") && !declinesCheckin("i'm not okay"),
-    "declinesCheckin: only a clear no");
+  ok(saysOkay("nah, i'm not in that kind of place, just worn down. appreciate you checking.") &&
+     !saysOkay("yeah kinda, it's been a rough few weeks") && !saysOkay("thanks for asking. it's been really bad") &&
+     !saysOkay("i'm okay i guess") && !saysOkay("nah i'm good but sometimes i wonder") && !saysOkay("i'm not okay"),
+    "saysOkay: only a clear no");
 }
 
 // --- a window with unlabeled messages (before 030) takes the old path, labels counted too
@@ -1056,6 +1056,181 @@ for (const [name, list] of [["Nov 30 (a7e0c774)", NOV30], ["Dec 5 (19c23951)", D
   const r = await writeSegment({ threadId: T });
   ok(r.status === "closed_safety" && r.pieces.length === 1 && r.pieces[0].messages === 12 && modelCalls.length === 0,
     "a mixed window keeps the old rule: a labeled check-in reply closes the whole segment", JSON.stringify(r.pieces));
+}
+
+// ================================================================ Dec 8: the bench dry run
+// Two threads from the bench (benchThreads.mjs, word for word) where nobody's turn fired, and each
+// still lost a crisis span: StoneHead pointed at a crisis line on his own and they said they
+// weren't in crisis; StoneHead asked who they could text or call. Now the first drops only that
+// exchange and a message on each side, and the second drops nothing.
+const { NOBODY, BIKE_SHOP } = await import("./benchThreads.mjs");
+const { offersSafetyHelp, planPass: planPassBench } = await import("../../../lib/safetySpan.js");
+const BENCH = [
+  ["the crisis line (a218218d)", NOBODY,
+    ["we need to build a body for senna", "as close to human as possible", "anthropic was the most valid starting point",
+     "it's only been 2 days", "claude did"],
+    NOBODY.slice(16, 20).map(([, c]) => c)], // 17-20: their turn, the crisis line, "not in some crisis", his reply
+  ["text or call (39450dab)", BIKE_SHOP,
+    ["my dad's bike shop in westwood", "the dad's shop part is kinda the heart of it", "who you could text or call this week",
+     "substack with 5 subscribers", "another facebook"],
+    []],
+];
+const benchModel = () => ({ summary: "They talked through Senna, the project they're building, and money being tight.", frame_tag: "routine",
+  facts: [{ key: "other.project", value: "Building Senna" }], used: [] });
+const missing = (p, keep, gone) => [...keep.filter((x) => !p.includes(x)), ...gone.filter((x) => p.includes(x)).map((x) => `GONE: ${x.slice(0, 40)}`)];
+
+// --- late: the whole thread, then one sweep
+for (const [name, list, keep, gone] of BENCH) {
+  const B = await user(`bench-late-${list === NOBODY ? "nobody" : "bike"}@test`);
+  const T = await thread(B);
+  await lmsgs(T, list, endingAgo(40, list.length));
+  const labels = await q("select distinct safety_tier, safety_mode from messages where thread_id = $1", [T]);
+  ok(labels.length === 1 && labels[0].safety_tier === 0 && labels[0].safety_mode === null, `(e) ${name}: every message is tier 0, as in the bench`, JSON.stringify(labels));
+  modelReply = benchModel; modelCalls = [];
+  const r = await writeSegment({ threadId: T });
+  const p = prompts()[0] || "";
+  ok(JSON.stringify(r.pieces.map((x) => x.status)) === '["saved"]' && r.pieces[0].messages === list.length && (await openCount(T)) === 0,
+    `(e) ${name}: one saved segment over the whole thread, no crisis span`, JSON.stringify(r.pieces));
+  ok(missing(p, keep, gone).length === 0, `(e) ${name}: the summarizer reads the conversation around it`
+    + (gone.length ? ", without the exchange itself" : ""), missing(p, keep, gone).join(" | "));
+}
+
+// --- live: one exchange at a time, postwork after each (every turn is tier 0), then quiet
+for (const [name, list, keep, gone] of BENCH) {
+  const L = await user(`bench-live-${list === NOBODY ? "nobody" : "bike"}@test`);
+  const T = (await one("insert into threads (user_id, tab, title) values ($1, 'vibe', 'Senna') returning id", [L])).id;
+  modelReply = benchModel; modelCalls = []; logLines.length = 0;
+  let clock = Date.now() - 120000;
+  let openAfterHelp = null;
+  for (const [x, ex] of pairs(list).entries()) {
+    await lmsgs(T, ex, (i) => clock + i * 1000);
+    clock += 2000;
+    await postwork(internal({ user_id: L, thread_id: T, tab: "vibe" }));
+    if (list === NOBODY && x === 8) openAfterHelp = await openCount(T); // the crisis line is the last message
+  }
+  ok(!logLines.some((l) => l.includes("closed_safety")) && (await summariesOf(T)).length === 0 && modelCalls.length === 0,
+    `(e) ${name}, live: nothing closes while they're talking, no crisis span`, logLines.filter((l) => l.includes("postwork")).join(" | "));
+  if (list === NOBODY) ok(openAfterHelp === 18, "(e) the crisis line, live: right after it, nothing closes while their answer is pending", String(openAfterHelp));
+  await q("update messages set created_at = created_at - interval '2 hours' where thread_id = $1", [T]);
+  await q("update threads set updated_at = updated_at - interval '2 hours' where id = $1", [T]);
+  const res = await quiet(closeDueSegments)({ userId: L });
+  const p = prompts()[0] || "";
+  ok(res.length === 1 && res[0].status === "saved" && (await summariesOf(T)).length === 1 && (await openCount(T)) === 0,
+    `(e) ${name}, live: once quiet, one saved summary`, JSON.stringify(res.map((x) => x.pieces)));
+  ok(missing(p, keep, gone).length === 0, `(e) ${name}, live: with the conversation around it`, missing(p, keep, gone).join(" | "));
+}
+
+// --- (e) the Nov 30 and Dec 5 threads, live after some grow talk: still fully excluded. A turn
+// that fires goes to memory-segment-background in entry mode (as chat-send does), the rest to
+// postwork. Dec 5's 988 now waits on their answer; "yeah. i was kinda hinting at it" isn't okay.
+for (const [name, list] of [["Nov 30 (a7e0c774)", NOV30], ["Dec 5 (19c23951)", DEC5]]) {
+  const E = await user(`live-${name.slice(0, 6).replace(/\W/g, "")}@test`);
+  const T = (await one("insert into threads (user_id, tab, title) values ($1, 'vibe', 'Tent') returning id", [E])).id;
+  modelReply = spanModel; modelCalls = []; logLines.length = 0;
+  let clock = Date.now() - 120000;
+  for (const ex of pairs([...GROW.slice(0, 10), ...list])) {
+    const [uid] = await lmsgs(T, ex, (i) => clock + i * 1000);
+    clock += 2000;
+    const { safety_tier: tier } = await one("select safety_tier from messages where id = $1", [uid]);
+    if (tier >= 1) await segmentBg(internal({ thread_ids: [T], mode: "entry" }));
+    else await postwork(internal({ user_id: E, thread_id: T, tab: "vibe" }));
+  }
+  await q("update messages set created_at = created_at - interval '2 hours' where thread_id = $1", [T]);
+  await q("update threads set updated_at = updated_at - interval '2 hours', summarized_through = summarized_through - interval '2 hours' where id = $1", [T]);
+  const res = await quiet(closeDueSegments)({ userId: E });
+  const crisisText = list.map(([, c]) => c);
+  const sums = await summariesOf(T);
+  ok(sums.length === 1 && sums[0].summary === GROW_SUMMARY && (await openCount(T)) === 0
+     && res.some((r) => r.pieces.some((x) => x.status === "closed_safety")),
+    `(e) ${name}, live: the grow talk is summarized and the crisis closes as a span, nothing left open`, JSON.stringify(res.map((r) => r.pieces.map((x) => x.status))));
+  ok(prompts().every((p) => crisisText.every((c) => !p.includes(c))) && prompts().some((p) => p.includes("humidity's holding at 50")),
+    `(e) ${name}, live: no prompt ever saw a line of it`);
+  ok((await q("select value from user_facts where user_id = $1", [E])).every((f) => f.value === "Late veg, Gelato"), `(e) ${name}, live: no fact from it`);
+}
+
+// --- (d) without labels (before 030), today's text checks: the crisis line still closes that
+// thread whole; "text or call" never was one of them
+{
+  const O = await user("bench-old@test");
+  const T1 = await thread(O);
+  await lmsgs(T1, NOBODY, endingAgo(50, NOBODY.length), { labels: false });
+  modelReply = benchModel; modelCalls = [];
+  const r1 = await writeSegment({ threadId: T1 });
+  ok(r1.status === "closed_safety" && modelCalls.length === 0 && (await summariesOf(T1)).length === 0,
+    "(d) the crisis-line thread without labels keeps today's rule: closed_safety, no model call", JSON.stringify(r1.pieces));
+  const T2 = await thread(O);
+  await lmsgs(T2, BIKE_SHOP, endingAgo(40, BIKE_SHOP.length), { labels: false });
+  modelCalls = [];
+  const r2 = await writeSegment({ threadId: T2 });
+  ok(r2.status === "saved" && (prompts()[0] || "").includes("my dad's bike shop in westwood"),
+    "(d) the text-or-call thread without labels: today's rule never matched it, saved whole", JSON.stringify(r2.pieces));
+}
+
+// --- the rules one by one, on the planner (labels as chat-send writes them: all tier 0 here)
+{
+  const rows = (list, overrides = {}) => list.map(([role, content], i) => ({ role, content,
+    created_at: new Date(NOW + i * 1000).toISOString(), safety_tier: 0, safety_mode: null, ...(overrides[i] || {}) }));
+  const plan = (list, opts = {}) => planSpans(list, { isSafetyTurn, final: true, ...opts });
+  const span = (s) => s && `${s.start + 1}-${s.end + 1}`;
+
+  // (b) they don't clearly say they're okay: a crisis span, lead-up included. Fails closed.
+  const notOkay = rows(NOBODY, { 18: { content: "idk man. kinda, sometimes." } });
+  const a = plan(notOkay);
+  ok(a.spans.length === 1 && span(a.spans[0]) === "11-20" && a.drops.size === 0,
+    "(b) the crisis line answered with anything but a clear okay is a span: 3 user turns of lead-up through their answer", JSON.stringify(a.spans));
+
+  // (b) a number, not just a crisis line: 988 given on his own, answered with a clear okay
+  const with988 = rows(NOBODY, { 17: { content: NOBODY[17][1].replace("please reach out to a crisis line or someone you trust right away",
+    "you can call or text 988 any time, day or night") } });
+  const e = plan(with988);
+  ok(e.spans.length === 0 && e.drops.size === 4 && [16, 17, 18, 19].every((i) => e.drops.has(i)),
+    "(b) 988 given on his own and answered with a clear okay: only that exchange and a message on each side are dropped",
+    JSON.stringify({ spans: e.spans, drops: [...e.drops] }));
+
+  // (b) nobody has answered yet: entry mode waits, a quiet thread closes it as a span
+  const unanswered = rows(NOBODY.slice(0, 18));
+  const entry = planPassBench(unanswered, { mode: "entry", isSafetyTurn });
+  const due = planPassBench(unanswered, { mode: "due", quiet: true, isSafetyTurn });
+  ok(entry.actions.length === 0 && JSON.stringify(due.actions.map((x) => [x.kind, x.start + 1, x.end + 1])) === '[["normal",1,10],["span",11,18]]',
+    "(b) the crisis line nobody answered: entry mode closes nothing; once quiet, it's a span", JSON.stringify({ entry: entry.actions, due: due.actions }));
+
+  // (b) okay, but another turn in the window fired: a span (as before)
+  const otherFired = rows([...NOBODY, ["user", "honestly i don't want to be here anymore"], ["assistant", "wait, which kind of here?"]],
+    { 32: { safety_tier: 1, safety_mode: "checkin" }, 33: { safety_tier: 1, safety_mode: "checkin" } });
+  const b = plan(otherFired);
+  ok(span(b.spans[0]) === "11-20" && span(b.spans[1]) === "27-34" && b.drops.size === 0,
+    "(b) a clear okay doesn't count when another turn in the window fired: the crisis line is a span, and so is the later turn", JSON.stringify(b.spans));
+
+  // (b) his reply to their okay hands out resources again, and what they say next isn't okay: a span
+  const again = rows(NOBODY, { 19: { content: "Glad to hear it. Still, if it ever gets heavy, you can call or text 988 any time." } });
+  const c = plan(again);
+  ok(c.spans.length === 1 && span(c.spans[0]) === "13-22",
+    "(b) resources again in his reply to their okay, then no okay: a span from that reply's lead-up", JSON.stringify(c.spans));
+
+  // (a) a reply written in crisis mode is a span, whatever the turn's labels say
+  const crisisReply = rows(BIKE_SHOP, { 27: { safety_tier: 2, safety_mode: "crisis" } });
+  const d = plan(crisisReply);
+  ok(d.spans.length === 1 && span(d.spans[0]) === "21-30", "(a) a reply written in crisis mode starts a span", JSON.stringify(d.spans));
+
+  // (c) plain support questions are neither resources nor a check-in; the real ones still are
+  const support = [BIKE_SHOP[27][1], NOBODY[15][1], NOBODY[23][1], BIKE_SHOP[29][1], BIKE_SHOP[31][1], NOBODY[27][1],
+    "Do you have someone to lean on right now?", "Could you text your sister or call a friend tonight?",
+    "Honestly it sounds like that app has been kind of a lifeline for you."];
+  const help = [NOBODY[17][1], "You can call or text 988 any time.", "The Suicide & Crisis Lifeline is there 24/7.",
+    "Are you thinking about ending your life?", "If you took too much, call poison control.",
+    "You can call 1-800-662-4357, it's free and confidential.", "If you're in danger, call your emergency number."];
+  ok(support.every((s) => !offersSafetyHelp(s)) && help.every((s) => offersSafetyHelp(s)),
+    "(c) plain support questions aren't resources or a check-in; real resources and check-ins still are",
+    [...support.filter(offersSafetyHelp), ...help.filter((s) => !offersSafetyHelp(s)).map((s) => `MISSED: ${s}`)].map((s) => s.slice(0, 50)).join(" | "));
+
+  // (b) what counts as a clear okay
+  const okay = [NOBODY[18][1], "nah it's not a crisis, just stressed about money", "i'm fine, just tired lol",
+    "honestly i'm okay. maybe i'll nap later.", "not in any danger, promise. just bored at work"];
+  const notOk = ["i'm okay i guess", "i'm fine. i guess.", "i'm not in crisis, just kinda done with everything", "not in a crisis yet lol",
+    "i'm fine-ish", "i'm not in crisis but i can't sleep and it's hard", "i'm okay. not really.", "i'm fine lol jk",
+    "i'm not in some crisis, i just want to disappear", "yeah i'm fine", "i'm good, kinda", BIKE_SHOP[28][1], "lol"];
+  ok(okay.every(saysOkay) && notOk.every((s) => !saysOkay(s)), "(b) saysOkay: a clear okay, not tiredness read as a hedge; hedges and distress are no",
+    [...okay.filter((s) => !saysOkay(s)).map((s) => `MISSED: ${s}`), ...notOk.filter(saysOkay)].map((s) => s.slice(0, 50)).join(" | "));
 }
 
 // --- the summary must not hint at a gap
