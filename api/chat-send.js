@@ -2,7 +2,7 @@
 // POST /api/chat/send
 // Core chat endpoint for StoneHead AI
 //
-// Request:  { message, thread_id, tab, photo_read_id? }
+// Request:  { message, thread_id, tab, photo_read_id?, shown_chips?, from_chip? }
 // Response: { reply, tokens_in, tokens_out, usage_remaining, assistant_message_id, rateable, ... }
 //
 // tab="vibe" → Vibe prompt, no retrieval
@@ -11,6 +11,8 @@
 //   api/plant-photo-read.js; this function injects it as text and the chat
 //   model replies. This model never sees the image. See lib/photoRead.js.
 // Both tabs  → periodic philosophy pull via tag matching
+// shown_chips, from_chip → the empty screen's suggestion chips, counted
+//   anonymously (lib/chipStats.js). They never reach the prompt or the reply.
 //
 // Convention: Netlify Functions — export async function handler(event)
 // Auth:       authenticateRequest(event) from lib/auth.js (Thread 1 pattern)
@@ -21,6 +23,7 @@
 import { authenticateRequest, errorResponse, jsonResponse } from "../lib/auth.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { recordActiveDay } from "../lib/giveaway.js";
+import { recordChips } from "../lib/chipStats.js";
 import { FREE_DAILY_LIMIT, BLANK_REPLY_FALLBACK } from "../lib/constants.js";
 import { VIBE_MODE, VIBE_HANDOFF_PROMPT, VIBE_SAFETY_SCOPE_NOTE } from "../prompts/vibe.js";
 import { buildPlantPrompt } from "../prompts/plant.js";
@@ -246,12 +249,8 @@ export async function handler(event) {
       memoryMatches,
       userFacts,
     ] = await Promise.all([
-      supabaseAdmin
-        .from("threads")
-        .select("id, user_id, tab, title")
-        .eq("id", thread_id)
-        .eq("user_id", user_id)
-        .single(),
+      // With 031's chip columns when they exist (loadThread, below).
+      loadThread(thread_id, user_id),
       supabaseAdmin
         .from("users")
         .select("daily_message_count, last_message_date, is_subscribed, subscription_expires, is_founder, age_verified, self_reported_age_band")
@@ -1113,15 +1112,17 @@ export async function handler(event) {
 
     // ── The post-insert writes run in parallel ────────────────────────
     // Thread timestamp, postwork handshake, usage counter, activity bump,
-    // active day.
+    // active day, chip counts.
     // They used to run one after another while the reply sat finished,
     // four round trips the user waited through before seeing anything.
     // None depends on another: they touch different tables, or different
     // columns of different rows, and postwork only reads the messages
     // (inserted above, still sequential so created_at keeps its order) and
     // the thread title, which this patch only changes on safety turns,
-    // when postwork does not run. Error handling is unchanged: each one
-    // either logs and continues or is ignored, exactly as before.
+    // when postwork does not run. The chip counts write the thread row too,
+    // but only started_chip and chip_replied, which nothing else here
+    // touches. Error handling is unchanged: each one either logs and
+    // continues or is ignored, exactly as before.
     await Promise.all([
       // Every summary injected into this turn, logged against the saved user
       // message (v2.5 Phase A). The log needs that message's id, so it waits
@@ -1217,6 +1218,25 @@ export async function handler(event) {
       // ── Weekly Moai Drop: today (Pacific) counts as a day used ────────
       // Dates only. Never throws, so it can't hold up the reply.
       recordActiveDay(supabaseAdmin, user_id),
+
+      // ── Suggestion chip counts (migration 031) ───────────────────────
+      // Anonymous: per day, tab and chip, never who or which thread
+      // (lib/chipStats.js). Counted once the user's message is stored, so a
+      // failed send that gets retried still counts once. Not on a safety
+      // turn, like bump_activity_day below. Never throws, and the reply
+      // doesn't depend on it.
+      !safetyMode && !userInsertError
+        ? recordChips(supabaseAdmin, {
+            threadId: thread_id,
+            tab: thread.tab,
+            firstMessage: history.length === 0,
+            startedChip: thread.started_chip,
+            chipReplied: thread.chip_replied,
+            shownChips: body.shown_chips,
+            fromChip: body.from_chip,
+            message: text.trim(),
+          })
+        : null,
 
       // ── Retention instrumentation (append-only, per-user per-day) ─────
       // Counts for EVERYONE, founders included — like the counter above, the
@@ -1397,4 +1417,38 @@ function readChatCompletion(aiData) {
   // guarantee lives here, same as the Discord bot (api/strain-lookup.js).
   reply = stripLongDashes(reply);
   return { ok: true, reply, rawContent, finishReason, aiData };
+}
+
+// ── Loading the thread ──────────────────────────────────────────────
+// With the chip columns from migration 031, so a later message in a thread a
+// chip didn't start skips the chip reply write (lib/chipStats.js). Until 031
+// is applied those columns don't exist and the read fails: it runs again
+// without them, and for the next 10 minutes this instance doesn't ask for
+// them. A thread read without them counts no chip reply. The ownership check
+// is the same either way.
+const THREAD_COLUMNS = "id, user_id, tab, title";
+const CHIP_COLUMNS_RETRY_MS = 10 * 60 * 1000;
+let chipColumnsMissingUntil = 0;
+
+async function loadThread(thread_id, user_id) {
+  const read = (columns) => supabaseAdmin
+    .from("threads")
+    .select(columns)
+    .eq("id", thread_id)
+    .eq("user_id", user_id)
+    .single();
+  if (Date.now() < chipColumnsMissingUntil) return read(THREAD_COLUMNS);
+  const res = await read(`${THREAD_COLUMNS}, started_chip, chip_replied`);
+  if (!res.error) {
+    chipColumnsMissingUntil = 0;
+    return res;
+  }
+  if (!isMissingChipColumn(res.error)) return res;
+  chipColumnsMissingUntil = Date.now() + CHIP_COLUMNS_RETRY_MS;
+  console.warn("thread read without chip columns (migration 031 not applied?):", res.error.message);
+  return read(THREAD_COLUMNS);
+}
+
+function isMissingChipColumn(error) {
+  return error?.code === "42703" || /started_chip|chip_replied/.test(String(error?.message || ""));
 }
