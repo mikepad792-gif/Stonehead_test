@@ -75,6 +75,9 @@ On Talk the Plant you can send a photo of your plant. Here's everything that hap
 **Support requests**
 If you use **contact support** in your profile, I save what you send: the email you want a reply at, your message, and which version of StoneHead you were on. Your account ID, username, and account email are attached automatically so I can find your account. It's emailed to me through [Resend](https://resend.com/legal/privacy-policy), the same service that sends password-reset emails, and deleted with your account.
 
+**Update emails**
+If you ask for update emails ("yes, email me" on the notice in the app, or the "email me about big updates" switch in your profile), I keep that you asked and when. They go to your account email through [Resend](https://resend.com/legal/privacy-policy), only for big updates. Every one has an unsubscribe link, and you can unsubscribe anytime, there or with the switch. I also keep which notice in the app you last answered, so it doesn't show again. Both are deleted with your account.
+
 **Promo codes**
 If you redeem a promo code, I keep a record of which code your account used and when, so each code works once per account. Failed tries are recorded against your account too (just the time), so codes can't be guessed. Deleting your account deletes both. Checking a code before you sign up uses your IP address only to limit how many lookups one connection can make; it isn't stored.
 
@@ -183,7 +186,7 @@ Your message text is transmitted to them, along with recent context from the con
 
 **The database provider.** Your data is stored in a Supabase database (Postgres) and the app is hosted on Netlify. They store the data; they don't use it.
 
-**Resend**, only for email: password resets, and support requests you send. It delivers the email; it doesn't see your conversations.
+**Resend**, only for email: password resets, support requests you send, and update emails if you asked for them. It delivers the email; it doesn't see your conversations.
 
 **Stripe**, only if you buy a pass. Stripe processes the payment and sends your receipt. It doesn't see your conversations.
 

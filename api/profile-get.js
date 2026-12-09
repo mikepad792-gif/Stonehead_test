@@ -14,6 +14,9 @@
 //   usage_remaining      — integer or null (null if subscribed)
 //   badges               — array of { key, label, color, number } (new badge system; founder is separate)
 //   liked_strains        — array of { strain_name, strain_type, notes, added_at }
+//
+// And, from migration 032: notice_pending (boolean: show the one-time notice in
+// src/notice.js) and notify_updates (boolean, or null without 032: no switch).
 
 import { supabaseAdmin } from "../lib/supabase.js";
 import { authenticateRequest, errorResponse, jsonResponse } from "../lib/auth.js";
@@ -24,6 +27,7 @@ import { hasActivePass, photoLimits, refundCooldownUntil } from "../lib/passStat
 import { visibleAvatarId } from "../lib/avatars.js";
 import { PHOTO_DAILY_LIMIT, PHOTO_DAILY_LIMIT_UNLIMITED, AI_MODEL_CHAT, AI_MODEL_VISION } from "../lib/config.js";
 import { testModelsEnabled } from "../lib/testModels.js";
+import { NOTICE_ID } from "../src/notice.js";
 
 export async function handler(event) {
   if (event.httpMethod !== "GET") {
@@ -96,7 +100,7 @@ export async function handler(event) {
   // --- Photos (migration 019): the quota and the rollover warning toggle ---
   // Both non-blocking for the same reason: a database without 019 still
   // loads the profile, just without photo counts.
-  const [photos, { data: rolloverPrefs, error: rolloverError }, pass_blocked_until, { data: avatarRow, error: avatarError }, { data: discordRow, error: discordError }] = await Promise.all([
+  const [photos, { data: rolloverPrefs, error: rolloverError }, pass_blocked_until, { data: avatarRow, error: avatarError }, { data: discordRow, error: discordError }, { data: noticeRow, error: noticeError }] = await Promise.all([
     getPhotoQuota(supabaseAdmin, { user_id, ...photoLimits(user) }),
     supabaseAdmin.from("users").select("warn_rollover").eq("id", user_id).maybeSingle(),
     refundCooldownUntil(supabaseAdmin, user_id).catch(() => null),
@@ -105,7 +109,11 @@ export async function handler(event) {
     supabaseAdmin.from("users").select("avatar_id, self_reported_age_band").eq("id", user_id).maybeSingle(),
     // Discord link (migration 024), same: without it, no Discord row.
     supabaseAdmin.from("users").select("discord_id, discord_username").eq("id", user_id).maybeSingle(),
+    // The one-time notice and update emails (migration 032), same: without
+    // it, no notice and no switch.
+    supabaseAdmin.from("users").select("notice_seen, notify_updates_at").eq("id", user_id).maybeSingle(),
   ]);
+  if (noticeError) console.error("profile/get notice (non-blocking):", noticeError.message);
   if (discordError) console.error("profile/get discord (non-blocking):", discordError.message);
   if (avatarError) console.error("profile/get avatar_id (non-blocking):", avatarError.message);
   if (rolloverError) console.error("profile/get warn_rollover (non-blocking):", rolloverError.message);
@@ -138,6 +146,12 @@ export async function handler(event) {
     // The two allowances, for the pass picker's copy. From the environment.
     photo_limits: { free: PHOTO_DAILY_LIMIT, pass: PHOTO_DAILY_LIMIT_UNLIMITED },
     warn_rollover: rolloverPrefs ? rolloverPrefs.warn_rollover !== false : true,
+    // The one-time notice: true until this account answers the current one
+    // (on any device). Server-side like tos_pending, so a reload or a second
+    // device can't bring it back. False without migration 032.
+    notice_pending: noticeRow ? noticeRow.notice_seen !== NOTICE_ID : false,
+    // The "email me about big updates" switch. null (hidden) without 032.
+    notify_updates: noticeRow ? noticeRow.notify_updates_at != null : null,
     // TRUE when this account still owes an acknowledgement of the CURRENT
     // terms — never accepted, or accepted an older version. The client gates
     // the modal on this rather than on the raw timestamp, so the
